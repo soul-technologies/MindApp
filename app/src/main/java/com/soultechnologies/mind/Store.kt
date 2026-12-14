@@ -1,0 +1,57 @@
+package com.soultechnologies.mind
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+class Store(root: File) {
+
+    data class Msg(val role: String, val text: String)
+
+    class Conv(val id: String, var title: String, var date: Long) {
+        val msgs = ArrayList<Msg>()
+    }
+
+    private val dir = File(root, "conversations").apply { mkdirs() }
+
+    fun all(): List<Conv> {
+        val out = ArrayList<Conv>()
+        dir.listFiles()?.forEach { f ->
+            if (f.name.endsWith(".json")) {
+                try {
+                    val o = JSONObject(f.readText())
+                    val c = Conv(o.getString("id"), o.optString("title", "محادثة"), o.optLong("date", 0L))
+                    val arr = o.optJSONArray("msgs") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val m = arr.getJSONObject(i)
+                        c.msgs.add(Msg(m.optString("role"), m.optString("text")))
+                    }
+                    out.add(c)
+                } catch (e: Exception) {
+                }
+            }
+        }
+        out.sortByDescending { it.date }
+        return out
+    }
+
+    fun save(c: Conv) {
+        val o = JSONObject()
+        o.put("id", c.id)
+        o.put("title", c.title)
+        o.put("date", c.date)
+        val arr = JSONArray()
+        for (m in c.msgs) {
+            val j = JSONObject()
+            j.put("role", m.role)
+            j.put("text", m.text)
+            arr.put(j)
+        }
+        o.put("msgs", arr)
+        File(dir, c.id + ".json").writeText(o.toString())
+    }
+
+    fun delete(id: String) {
+        File(dir, id + ".json").delete()
+    }
+}
