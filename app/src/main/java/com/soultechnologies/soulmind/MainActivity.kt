@@ -30,14 +30,14 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
-    private val bgPage = Color.parseColor("#F4F6F8")
-    private val bgHeader = Color.parseColor("#FFFFFF")
-    private val bubbleUser = Color.parseColor("#D7F2E7")
-    private val bubbleModel = Color.parseColor("#FFFFFF")
-    private val ink = Color.parseColor("#12171C")
-    private val dim = Color.parseColor("#7B8794")
-    private val line = Color.parseColor("#E3E8ED")
-    private val accent = Color.parseColor("#12B886")
+    private val bgPage = Color.parseColor("#0B0B0C")
+    private val bgHeader = Color.parseColor("#121214")
+    private val bubbleUser = Color.parseColor("#2A2114")
+    private val bubbleModel = Color.parseColor("#17171A")
+    private val ink = Color.parseColor("#F3EFE7")
+    private val dim = Color.parseColor("#9A938A")
+    private val line = Color.parseColor("#242427")
+    private val accent = Color.parseColor("#F0A73A")
 
     private lateinit var store: Store
     private lateinit var current: Store.Conv

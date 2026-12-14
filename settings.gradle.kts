@@ -2,7 +2,7 @@ pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
 dependencyResolutionManagement {
-    repositories { google(); mavenCentral() }
+    repositories { google(); mavenCentral(); maven { url = uri("https://jitpack.io") } }
 }
-rootProject.name = "Mind"
+rootProject.name = "SoulMind"
 include(":app")
