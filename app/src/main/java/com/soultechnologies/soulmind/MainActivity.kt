@@ -1,0 +1,601 @@
+package com.soultechnologies.soulmind
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Switch
+import android.widget.TextView
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class MainActivity : Activity() {
+
+    private val bgPage = Color.parseColor("#F4F6F8")
+    private val bgHeader = Color.parseColor("#FFFFFF")
+    private val bubbleUser = Color.parseColor("#D7F2E7")
+    private val bubbleModel = Color.parseColor("#FFFFFF")
+    private val ink = Color.parseColor("#12171C")
+    private val dim = Color.parseColor("#7B8794")
+    private val line = Color.parseColor("#E3E8ED")
+    private val accent = Color.parseColor("#12B886")
+
+    private lateinit var store: Store
+    private lateinit var current: Store.Conv
+
+    private lateinit var chat: LinearLayout
+    private lateinit var scroll: ScrollView
+    private lateinit var speedLabel: TextView
+    private lateinit var dot: View
+    private lateinit var modelLabel: TextView
+    private lateinit var input: EditText
+    private lateinit var action: Button
+    private lateinit var drawer: LinearLayout
+    private lateinit var scrim: View
+    private lateinit var convList: LinearLayout
+    private lateinit var search: EditText
+
+    private var modelReady = false
+    private var generating = false
+    @Volatile private var stopRequested = false
+    private var bubble: TextView? = null
+    private var lastUiAt = 0L
+
+    private val modelFile: File by lazy { File(filesDir, "model.gguf") }
+    private val nCtx = 2048
+    private val nThreads = 4
+    private val maxNew = 400
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Engine.nativeInit()
+        store = Store(filesDir)
+        val existing = store.all()
+        current = if (existing.isNotEmpty()) existing[0] else newConv()
+        buildUi()
+        renderChat()
+        refreshConversations()
+        if (modelFile.exists()) loadModel() else askForModel()
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun round(color: Int, radius: Int = 16): GradientDrawable {
+        val d = GradientDrawable()
+        d.setColor(color)
+        d.cornerRadius = dp(radius).toFloat()
+        return d
+    }
+
+    private fun newConv(): Store.Conv {
+        val c = Store.Conv(System.currentTimeMillis().toString(), "محادثة جديدة", System.currentTimeMillis())
+        store.save(c)
+        return c
+    }
+
+    // ---------------- UI ----------------
+
+    private fun buildUi() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(bgPage)
+        root.layoutDirection = View.LAYOUT_DIRECTION_LTR
+
+        val content = LinearLayout(this)
+        content.orientation = LinearLayout.VERTICAL
+        root.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // header
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setBackgroundColor(bgHeader)
+        header.setPadding(dp(8), dp(10), dp(12), dp(10))
+        header.elevation = dp(2).toFloat()
+
+        val menu = TextView(this)
+        menu.text = "\u2630"
+        menu.textSize = 22f
+        menu.setTextColor(ink)
+        menu.setPadding(dp(10), dp(4), dp(10), dp(4))
+        menu.setOnClickListener { openDrawer() }
+        header.addView(menu)
+
+        val titles = LinearLayout(this)
+        titles.orientation = LinearLayout.VERTICAL
+        val t = TextView(this)
+        t.text = "SoulMind"
+        t.setTextColor(ink)
+        t.textSize = 17f
+        t.setTypeface(null, Typeface.BOLD)
+        titles.addView(t)
+        modelLabel = TextView(this)
+        modelLabel.text = "مفيش موديل"
+        modelLabel.setTextColor(dim)
+        modelLabel.textSize = 11f
+        titles.addView(modelLabel)
+        val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        tlp.marginStart = dp(6)
+        header.addView(titles, tlp)
+
+        val live = LinearLayout(this)
+        live.orientation = LinearLayout.HORIZONTAL
+        live.gravity = Gravity.CENTER_VERTICAL
+        dot = View(this)
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.OVAL
+        d.setColor(Color.parseColor("#C7CFD6"))
+        dot.background = d
+        live.addView(dot, LinearLayout.LayoutParams(dp(8), dp(8)))
+        speedLabel = TextView(this)
+        speedLabel.text = ""
+        speedLabel.setTextColor(dim)
+        speedLabel.textSize = 11f
+        speedLabel.setPadding(dp(6), 0, 0, 0)
+        live.addView(speedLabel)
+        header.addView(live)
+
+        content.addView(header)
+
+        // chat
+        scroll = ScrollView(this)
+        scroll.isFillViewport = true
+        chat = LinearLayout(this)
+        chat.orientation = LinearLayout.VERTICAL
+        chat.setPadding(dp(12), dp(8), dp(12), dp(12))
+        scroll.addView(chat, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        // input
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setBackgroundColor(bgHeader)
+        row.setPadding(dp(10), dp(8), dp(10), dp(10))
+
+        input = EditText(this)
+        input.hint = "اكتب هنا"
+        input.setTextColor(ink)
+        input.setHintTextColor(dim)
+        input.textSize = 15f
+        input.background = round(Color.parseColor("#F0F3F6"))
+        input.setPadding(dp(14), dp(10), dp(14), dp(10))
+        input.gravity = Gravity.TOP or Gravity.START
+        input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        input.maxLines = 5
+        row.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        action = Button(this)
+        action.text = "ابعت"
+        action.isAllCaps = false
+        action.setTextColor(Color.WHITE)
+        action.background = round(accent, 22)
+        action.setOnClickListener { if (generating) stopRequested = true else send() }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.marginStart = dp(8)
+        row.addView(action, lp)
+
+        content.addView(row)
+
+        // scrim
+        scrim = View(this)
+        scrim.setBackgroundColor(Color.parseColor("#66000000"))
+        scrim.visibility = View.GONE
+        scrim.setOnClickListener { closeDrawer() }
+        root.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        // drawer
+        drawer = buildDrawer()
+        val dlp = FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT)
+        dlp.gravity = Gravity.LEFT
+        drawer.layoutParams = dlp
+        root.addView(drawer)
+        drawer.post { drawer.translationX = -drawer.width.toFloat() }
+
+        setContentView(root)
+    }
+
+    private fun buildDrawer(): LinearLayout {
+        val d = LinearLayout(this)
+        d.orientation = LinearLayout.VERTICAL
+        d.setBackgroundColor(bgHeader)
+        d.elevation = dp(8).toFloat()
+        d.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        d.setPadding(dp(12), dp(16), dp(12), dp(12))
+
+        val newBtn = Button(this)
+        newBtn.text = "محادثة جديدة"
+        newBtn.isAllCaps = false
+        newBtn.setTextColor(Color.WHITE)
+        newBtn.background = round(accent, 20)
+        newBtn.setOnClickListener {
+            current = newConv()
+            renderChat()
+            refreshConversations()
+            closeDrawer()
+        }
+        d.addView(newBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        search = EditText(this)
+        search.hint = "بحث في المحادثات"
+        search.textSize = 13f
+        search.setTextColor(ink)
+        search.setHintTextColor(dim)
+        search.background = round(Color.parseColor("#F0F3F6"))
+        search.setPadding(dp(12), dp(8), dp(12), dp(8))
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { refreshConversations() }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        val slp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        slp.topMargin = dp(10)
+        d.addView(search, slp)
+
+        convList = LinearLayout(this)
+        convList.orientation = LinearLayout.VERTICAL
+        val cv = ScrollView(this)
+        cv.addView(convList, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val vlp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        vlp.topMargin = dp(6)
+        d.addView(cv, vlp)
+
+        d.addView(sectionLabel("الأدوات"))
+        addToolRow(d, "فتح تطبيق")
+        addToolRow(d, "فتح لينك")
+        addToolRow(d, "قراءة صفحة")
+        addToolRow(d, "GitHub")
+
+        d.addView(sectionLabel("الاتصالات"))
+        addConnRow(d, "GitHub")
+        addConnRow(d, "المتصفح")
+
+        return d
+    }
+
+    private fun sectionLabel(text: String): TextView {
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(dim)
+        tv.textSize = 11f
+        tv.setTypeface(null, Typeface.BOLD)
+        tv.setPadding(dp(4), dp(14), dp(4), dp(4))
+        return tv
+    }
+
+    private fun addToolRow(parent: LinearLayout, name: String) {
+        val prefs = getSharedPreferences("tools", MODE_PRIVATE)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val label = TextView(this)
+        label.text = name
+        label.setTextColor(ink)
+        label.textSize = 14f
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = Switch(this)
+        sw.isChecked = prefs.getBoolean(name, false)
+        sw.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(name, v).apply() }
+        row.addView(sw)
+        parent.addView(row)
+    }
+
+    private fun addConnRow(parent: LinearLayout, name: String) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(4), dp(6), dp(4), dp(6))
+        val label = TextView(this)
+        label.text = name
+        label.setTextColor(ink)
+        label.textSize = 14f
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val st = TextView(this)
+        st.text = "مش متوصل"
+        st.setTextColor(dim)
+        st.textSize = 12f
+        row.addView(st)
+        parent.addView(row)
+    }
+
+    private fun openDrawer() {
+        scrim.visibility = View.VISIBLE
+        drawer.animate().translationX(0f).setDuration(220).start()
+    }
+
+    private fun closeDrawer() {
+        scrim.visibility = View.GONE
+        drawer.animate().translationX(-drawer.width.toFloat()).setDuration(200).start()
+    }
+
+    private fun refreshConversations() {
+        convList.removeAllViews()
+        val q = search.text.toString().trim()
+        val all = store.all()
+        for (c in all) {
+            if (q.isNotEmpty()) {
+                val hit = c.title.contains(q, true) || c.msgs.any { it.text.contains(q, true) }
+                if (!hit) continue
+            }
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.VERTICAL
+            row.setPadding(dp(8), dp(8), dp(8), dp(8))
+            val title = TextView(this)
+            title.text = c.title
+            title.setTextColor(ink)
+            title.textSize = 14f
+            title.maxLines = 1
+            row.addView(title)
+            val date = TextView(this)
+            date.text = SimpleDateFormat("d MMM yyyy · HH:mm", Locale("ar")).format(Date(c.date))
+            date.setTextColor(dim)
+            date.textSize = 11f
+            row.addView(date)
+            if (c.id == current.id) row.setBackgroundColor(Color.parseColor("#EAF7F1"))
+            row.setOnClickListener {
+                current = c
+                renderChat()
+                refreshConversations()
+                closeDrawer()
+            }
+            row.setOnLongClickListener {
+                AlertDialog.Builder(this)
+                    .setMessage("تحذف المحادثة دي؟")
+                    .setPositiveButton("احذف") { _, _ ->
+                        store.delete(c.id)
+                        if (c.id == current.id) current = newConv()
+                        renderChat()
+                        refreshConversations()
+                    }
+                    .setNegativeButton("لأ", null)
+                    .show()
+                true
+            }
+            convList.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        if (convList.childCount == 0) {
+            val empty = TextView(this)
+            empty.text = "مفيش محادثات"
+            empty.setTextColor(dim)
+            empty.textSize = 12f
+            empty.setPadding(dp(8), dp(8), dp(8), dp(8))
+            convList.addView(empty)
+        }
+    }
+
+    private fun renderChat() {
+        chat.removeAllViews()
+        for (m in current.msgs) addBubble(m.text, m.role == "user")
+    }
+
+    private fun addBubble(text: String, fromUser: Boolean): TextView {
+        val tv = TextView(this)
+        tv.text = text
+        tv.setTextColor(ink)
+        tv.textSize = 15f
+        tv.setTextIsSelectable(true)
+        tv.setPadding(dp(14), dp(10), dp(14), dp(10))
+        tv.background = round(if (fromUser) bubbleUser else bubbleModel)
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        lp.gravity = if (fromUser) Gravity.END else Gravity.START
+        lp.topMargin = dp(8)
+        chat.addView(tv, lp)
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        return tv
+    }
+
+    // ---------------- model ----------------
+
+    private fun askForModel() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        i.addCategory(Intent.CATEGORY_OPENABLE)
+        i.type = "*/*"
+        try {
+            startActivityForResult(i, 42)
+        } catch (e: Exception) {
+            speedLabel.text = "مفيش مدير ملفات"
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 42 || resultCode != RESULT_OK || data?.data == null) return
+        copyModel(data.data!!)
+    }
+
+    private fun copyModel(uri: android.net.Uri) {
+        modelLabel.text = "بنقل الملف…"
+        Thread {
+            try {
+                val total = contentResolver.openAssetFileDescriptor(uri, "r")?.length ?: -1L
+                contentResolver.openInputStream(uri)!!.use { ins ->
+                    modelFile.outputStream().use { out ->
+                        val buf = ByteArray(1 shl 20)
+                        var done = 0L
+                        var last = -1
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r <= 0) break
+                            out.write(buf, 0, r)
+                            done += r
+                            val pct = if (total > 0) ((done * 100) / total).toInt() else -1
+                            if (pct != last) {
+                                last = pct
+                                runOnUiThread {
+                                    modelLabel.text = if (pct >= 0) "بنقل الملف… $pct%" else "بنقل الملف… ${done / (1 shl 20)} م.ب"
+                                }
+                            }
+                        }
+                    }
+                }
+                runOnUiThread { loadModel() }
+            } catch (e: Exception) {
+                runOnUiThread { modelLabel.text = "فشل النقل" }
+            }
+        }.start()
+    }
+
+    private fun loadModel() {
+        modelLabel.text = "بحمل العقل…"
+        modelReady = false
+        setDot(false)
+        Thread {
+            val err = Engine.nativeLoad(modelFile.absolutePath, nCtx, nThreads)
+            runOnUiThread {
+                if (err == null) {
+                    modelReady = true
+                    setDot(true)
+                    modelLabel.text = "جاهز · ${nThreads} أنوية"
+                } else {
+                    modelLabel.text = "الموديل مشتغلش"
+                }
+            }
+        }.start()
+    }
+
+    private fun setDot(ready: Boolean) {
+        val d = GradientDrawable()
+        d.shape = GradientDrawable.OVAL
+        d.setColor(if (ready) accent else Color.parseColor("#C7CFD6"))
+        dot.background = d
+    }
+
+    // ---------------- generation ----------------
+
+    private fun send() {
+        if (!modelReady) { speedLabel.text = "لسه بيجهز"; return }
+        if (generating) return
+        val q = input.text.toString().trim()
+        if (q.isEmpty()) return
+        input.setText("")
+        current.msgs.add(Store.Msg("user", q))
+        if (current.msgs.count { it.role == "user" } == 1) {
+            current.title = if (q.length > 40) q.substring(0, 40) else q
+        }
+        current.date = System.currentTimeMillis()
+        store.save(current)
+        addBubble(q, true)
+        bubble = addBubble("…", false)
+        generating = true
+        stopRequested = false
+        action.text = "قف"
+
+        var prompt = buildPrompt()
+        while (prompt.length > 3500 && current.msgs.size > 2) {
+            current.msgs.removeAt(0)
+            prompt = buildPrompt()
+        }
+
+        Thread {
+            val t0 = System.currentTimeMillis()
+            if (!Engine.nativeReset()) {
+                runOnUiThread { finish("مشكلة في السياق") }
+                return@Thread
+            }
+            val nPrompt = Engine.nativePrompt(prompt)
+            if (nPrompt < 0) {
+                runOnUiThread { finish("فشل تجهيز الرسالة") }
+                return@Thread
+            }
+            val ppMs = System.currentTimeMillis() - t0
+
+            val bytes = ByteArrayOutputStream()
+            var count = 0
+            var full = ""
+            while (count < maxNew && !stopRequested) {
+                val piece = Engine.nativeNext(0.7f, 40, 0.95f) ?: break
+                if (piece.isEmpty()) continue
+                bytes.write(piece)
+                count++
+                full = decode(bytes.toByteArray())
+                if (full.contains("<|im_end|>") || full.contains("<|endoftext|>")) break
+                val shown = clean(full)
+                val now = System.currentTimeMillis()
+                if (now - lastUiAt > 70) {
+                    lastUiAt = now
+                    val elapsed = (now - t0 - ppMs).coerceAtLeast(1)
+                    val tps = count * 1000.0 / elapsed
+                    runOnUiThread {
+                        bubble?.text = shown
+                        speedLabel.text = String.format(Locale.US, "%.1f توكن/ث", tps)
+                        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                    }
+                }
+            }
+
+            val total = System.currentTimeMillis() - t0
+            val genMs = (total - ppMs).coerceAtLeast(1)
+            val tps = count * 1000.0 / genMs
+            val answer = clean(full)
+            runOnUiThread {
+                bubble?.text = if (answer.isBlank()) "…" else answer
+                current.msgs.add(Store.Msg("assistant", answer))
+                current.date = System.currentTimeMillis()
+                store.save(current)
+                refreshConversations()
+                finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
+            }
+        }.start()
+    }
+
+    private fun finish(message: String) {
+        generating = false
+        stopRequested = false
+        action.text = "ابعت"
+        speedLabel.text = message
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun buildPrompt(): String {
+        val sb = StringBuilder()
+        for (m in current.msgs) {
+            if (m.role == "user") sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
+            else sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
+        }
+        sb.append("<|im_start|>assistant\n")
+        sb.append("</think>\n\n")
+        return sb.toString()
+    }
+
+    private fun decode(bytes: ByteArray): String {
+        val dec = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        return dec.decode(ByteBuffer.wrap(bytes)).toString()
+    }
+
+    private fun clean(s: String): String {
+        var t = s
+        for (m in listOf("<|im_end|>", "<|endoftext|>")) {
+            val i = t.indexOf(m)
+            if (i >= 0) t = t.substring(0, i)
+        }
+        val close = t.indexOf("</think>")
+        if (close >= 0) t = t.substring(close + 8)
+        return t.trim()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try { Engine.nativeFree() } catch (e: Exception) { }
+    }
+}

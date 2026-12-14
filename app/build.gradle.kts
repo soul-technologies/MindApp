@@ -4,16 +4,16 @@ plugins {
 }
 
 android {
-    namespace = "com.soultechnologies.mind"
+    namespace = "com.soultechnologies.soulmind"
     compileSdk = 34
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.soultechnologies.mind"
+        applicationId = "com.soultechnologies.soulmind"
         minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.2.2"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {

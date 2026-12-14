@@ -80,13 +80,13 @@ static int sample_id(const float * logits, int n_vocab, float temp, int top_k, f
 extern "C" {
 
 JNIEXPORT void JNICALL
-Java_com_soultechnologies_mind_Engine_nativeInit(JNIEnv *, jobject) {
+Java_com_soultechnologies_soulmind_Engine_nativeInit(JNIEnv *, jobject) {
     llama_backend_init();
     LOGI("backend ready");
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_soultechnologies_mind_Engine_nativeLoad(JNIEnv * env, jobject, jstring jpath, jint n_ctx, jint n_threads) {
+Java_com_soultechnologies_soulmind_Engine_nativeLoad(JNIEnv * env, jobject, jstring jpath, jint n_ctx, jint n_threads) {
     const char * path = env->GetStringUTFChars(jpath, nullptr);
     std::string p(path);
     env->ReleaseStringUTFChars(jpath, path);
@@ -119,7 +119,7 @@ Java_com_soultechnologies_mind_Engine_nativeLoad(JNIEnv * env, jobject, jstring 
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_soultechnologies_mind_Engine_nativeReset(JNIEnv *, jobject) {
+Java_com_soultechnologies_soulmind_Engine_nativeReset(JNIEnv *, jobject) {
     if (g_model == nullptr) return JNI_FALSE;
     if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
     build_context();
@@ -127,7 +127,7 @@ Java_com_soultechnologies_mind_Engine_nativeReset(JNIEnv *, jobject) {
 }
 
 JNIEXPORT jint JNICALL
-Java_com_soultechnologies_mind_Engine_nativePrompt(JNIEnv * env, jobject, jstring jtext) {
+Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, jstring jtext) {
     if (g_ctx == nullptr) return -1;
     const char * text = env->GetStringUTFChars(jtext, nullptr);
     std::string t(text);
@@ -156,7 +156,7 @@ Java_com_soultechnologies_mind_Engine_nativePrompt(JNIEnv * env, jobject, jstrin
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_com_soultechnologies_mind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p) {
+Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p) {
     if (g_ctx == nullptr) return nullptr;
     const int n_vocab = llama_vocab_n_tokens(g_vocab);
     float * logits = llama_get_logits_ith(g_ctx, -1);
@@ -181,14 +181,14 @@ Java_com_soultechnologies_mind_Engine_nativeNext(JNIEnv * env, jobject, jfloat t
 }
 
 JNIEXPORT void JNICALL
-Java_com_soultechnologies_mind_Engine_nativeFree(JNIEnv *, jobject) {
+Java_com_soultechnologies_soulmind_Engine_nativeFree(JNIEnv *, jobject) {
     if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model != nullptr) { llama_model_free(g_model); g_model = nullptr; }
     g_vocab = nullptr;
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_soultechnologies_mind_Engine_nativeInfo(JNIEnv * env, jobject) {
+Java_com_soultechnologies_soulmind_Engine_nativeInfo(JNIEnv * env, jobject) {
     if (g_ctx == nullptr) return env->NewStringUTF("no model");
     char buf[160];
     snprintf(buf, sizeof(buf), "n_ctx=%u threads=%d", (unsigned) llama_n_ctx(g_ctx), g_n_threads);
