@@ -1,8 +1,6 @@
 name: build
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 permissions:
   contents: write
 concurrency: build
@@ -49,9 +47,10 @@ jobs:
           set -e
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
           TAG="v$VER"
-          ls -l app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"
+          ls -l "SoulMind-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "app/build/outputs/apk/release/app-release.apk#Mind-$VER.apk" --title "Mind $VER" --notes "نسخة أولى: شات محلي على الموبايل بالموديل اللي عندك، من غير نت."
+          gh release create "$TAG" "SoulMind-$VER.apk" --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك، من غير نت."
       - uses: actions/upload-artifact@v4
         with:
           name: apk
