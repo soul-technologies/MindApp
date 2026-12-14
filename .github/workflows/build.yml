@@ -28,9 +28,11 @@ jobs:
           java-version: '17'
       - name: llama.cpp
         run: git clone --depth 1 --branch b9000 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
-      - uses: android-actions/setup-android@v3
       - name: sdk
-        run: sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+        run: |
+          echo "sdk root: $ANDROID_HOME"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
       - name: gradle
         run: |
           curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
