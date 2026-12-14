@@ -64,7 +64,6 @@ class MainActivity : Activity() {
     private val nCtx = 2048
     private val nThreads = 4
     private val maxNew = 400
-    private val systemPrompt = "أنت عقل أحمد على تليفونه، مساعد شخصي. رد بالعربي المصري، بإيجاز وبساطة، ومتطولش. /no_think"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -568,7 +567,6 @@ class MainActivity : Activity() {
 
     private fun buildPrompt(): String {
         val sb = StringBuilder()
-        sb.append("<|im_start|>system\n").append(systemPrompt).append("<|im_end|>\n")
         for (m in current.msgs) {
             if (m.role == "user") sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
             else sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
