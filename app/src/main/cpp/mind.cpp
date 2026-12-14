@@ -1,0 +1,198 @@
+#include <jni.h>
+#include <android/log.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numeric>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "llama.h"
+
+#define TAG "MindNative"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+static llama_model * g_model = nullptr;
+static llama_context * g_ctx = nullptr;
+static const llama_vocab * g_vocab = nullptr;
+static uint32_t g_n_ctx = 2048;
+static int32_t g_n_threads = 4;
+static std::mt19937 g_rng(1234567u);
+
+static void build_context() {
+    if (g_model == nullptr) return;
+    llama_context_params cp = llama_context_default_params();
+    cp.n_ctx = g_n_ctx;
+    cp.n_batch = 256;
+    cp.n_ubatch = 128;
+    cp.n_threads = g_n_threads;
+    cp.n_threads_batch = g_n_threads;
+    cp.n_seq_max = 1;
+    g_ctx = llama_init_from_model(g_model, cp);
+    if (g_ctx == nullptr) {
+        LOGE("context creation failed");
+    }
+}
+
+static int sample_id(const float * logits, int n_vocab, float temp, int top_k, float top_p) {
+    if (temp <= 0.0f) {
+        int best = 0;
+        for (int i = 1; i < n_vocab; ++i) if (logits[i] > logits[best]) best = i;
+        return best;
+    }
+    if (top_k <= 0 || top_k > n_vocab) top_k = n_vocab;
+    std::vector<int> idx(n_vocab);
+    std::iota(idx.begin(), idx.end(), 0);
+    std::partial_sort(idx.begin(), idx.begin() + top_k, idx.end(),
+                      [logits](int a, int b) { return logits[a] > logits[b]; });
+    idx.resize(top_k);
+
+    std::vector<double> p(top_k);
+    double maxl = logits[idx[0]];
+    double sum = 0.0;
+    for (int i = 0; i < top_k; ++i) {
+        p[i] = std::exp((double(logits[idx[i]]) - maxl) / double(temp));
+        sum += p[i];
+    }
+    for (int i = 0; i < top_k; ++i) p[i] /= sum;
+
+    if (top_p > 0.0f && top_p < 1.0f) {
+        double acc = 0.0;
+        int keep = top_k;
+        for (int i = 0; i < top_k; ++i) {
+            acc += p[i];
+            if (acc >= double(top_p)) { keep = i + 1; break; }
+        }
+        if (keep < top_k) {
+            double s2 = 0.0;
+            for (int i = 0; i < keep; ++i) s2 += p[i];
+            for (int i = 0; i < keep; ++i) p[i] /= s2;
+            top_k = keep;
+        }
+    }
+
+    std::discrete_distribution<int> dist(p.begin(), p.begin() + top_k);
+    return idx[dist(g_rng)];
+}
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_soultechnologies_mind_Engine_nativeInit(JNIEnv *, jobject) {
+    llama_backend_init();
+    LOGI("backend ready");
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_mind_Engine_nativeLoad(JNIEnv * env, jobject, jstring jpath, jint n_ctx, jint n_threads) {
+    const char * path = env->GetStringUTFChars(jpath, nullptr);
+    std::string p(path);
+    env->ReleaseStringUTFChars(jpath, path);
+
+    if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
+    if (g_model != nullptr) { llama_model_free(g_model); g_model = nullptr; }
+
+    g_n_ctx = (uint32_t) (n_ctx > 0 ? n_ctx : 2048);
+    g_n_threads = n_threads > 0 ? n_threads : 4;
+
+    llama_model_params mp = llama_model_default_params();
+    mp.n_gpu_layers = 0;
+    mp.use_mmap = true;
+    mp.use_mlock = false;
+
+    g_model = llama_model_load_from_file(p.c_str(), mp);
+    if (g_model == nullptr) {
+        LOGE("model load failed: %s", p.c_str());
+        return env->NewStringUTF("failed to load the model file");
+    }
+    g_vocab = llama_model_get_vocab(g_model);
+    build_context();
+    if (g_ctx == nullptr) {
+        llama_model_free(g_model);
+        g_model = nullptr;
+        return env->NewStringUTF("failed to create the context (out of memory?)");
+    }
+    LOGI("model loaded, n_ctx=%u threads=%d", g_n_ctx, g_n_threads);
+    return nullptr;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_soultechnologies_mind_Engine_nativeReset(JNIEnv *, jobject) {
+    if (g_model == nullptr) return JNI_FALSE;
+    if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
+    build_context();
+    return g_ctx != nullptr ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_soultechnologies_mind_Engine_nativePrompt(JNIEnv * env, jobject, jstring jtext) {
+    if (g_ctx == nullptr) return -1;
+    const char * text = env->GetStringUTFChars(jtext, nullptr);
+    std::string t(text);
+    env->ReleaseStringUTFChars(jtext, text);
+
+    int n_max = (int) t.size() + 64;
+    std::vector<llama_token> toks(n_max);
+    int n = llama_tokenize(g_vocab, t.c_str(), (int32_t) t.size(), toks.data(), (int32_t) toks.size(), true, true);
+    if (n < 0) {
+        toks.resize(-n);
+        n = llama_tokenize(g_vocab, t.c_str(), (int32_t) t.size(), toks.data(), (int32_t) toks.size(), true, true);
+    }
+    if (n <= 0) return -2;
+    toks.resize(n);
+
+    const int chunk = 192;
+    for (int i = 0; i < n; i += chunk) {
+        int m = std::min(chunk, n - i);
+        llama_batch batch = llama_batch_get_one(toks.data() + i, m);
+        if (llama_decode(g_ctx, batch) != 0) {
+            LOGE("decode failed on prompt chunk at %d", i);
+            return -3;
+        }
+    }
+    return n;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_soultechnologies_mind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p) {
+    if (g_ctx == nullptr) return nullptr;
+    const int n_vocab = llama_vocab_n_tokens(g_vocab);
+    float * logits = llama_get_logits_ith(g_ctx, -1);
+    if (logits == nullptr) return nullptr;
+
+    int id = sample_id(logits, n_vocab, temp, top_k, top_p);
+    if (llama_vocab_is_eog(g_vocab, id)) return nullptr;
+
+    char buf[512];
+    int len = llama_token_to_piece(g_vocab, id, buf, (int32_t) sizeof(buf), 0, true);
+    if (len < 0) len = 0;
+
+    llama_token tok = id;
+    llama_batch batch = llama_batch_get_one(&tok, 1);
+    if (llama_decode(g_ctx, batch) != 0) {
+        LOGE("decode failed on generation step");
+    }
+
+    jbyteArray out = env->NewByteArray(len);
+    if (len > 0) env->SetByteArrayRegion(out, 0, len, (const jbyte *) buf);
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_com_soultechnologies_mind_Engine_nativeFree(JNIEnv *, jobject) {
+    if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
+    if (g_model != nullptr) { llama_model_free(g_model); g_model = nullptr; }
+    g_vocab = nullptr;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_mind_Engine_nativeInfo(JNIEnv * env, jobject) {
+    if (g_ctx == nullptr) return env->NewStringUTF("no model");
+    char buf[160];
+    snprintf(buf, sizeof(buf), "n_ctx=%u threads=%d", (unsigned) llama_n_ctx(g_ctx), g_n_threads);
+    return env->NewStringUTF(buf);
+}
+
+}
