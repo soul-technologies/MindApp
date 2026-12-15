@@ -39,33 +39,7 @@ jobs:
           unzip -q -o /tmp/catt.zip -d /tmp/catt
           cp "$(find /tmp/catt -name encoder.onnx | head -1)" app/src/main/assets/catt_enc.onnx
           cp "$(find /tmp/catt -name decoder.onnx | head -1)" app/src/main/assets/catt_dec.onnx
-          curl -sSL -o /tmp/lexicon.tsv https://huggingface.co/oddadmix/tiny-voca-neural-levantine-code-switching/resolve/main/phonemizer/lexicon.tsv
-          python3 - <<'PY'
-import gzip
-src = open("/tmp/lexicon.tsv", encoding="utf-8")
-out = gzip.open("app/src/main/assets/en_lex.txt.gz", "wt", encoding="utf-8", compresslevel=9)
-n = 0
-for line in src:
-    line = line.rstrip("\n")
-    if not line:
-        continue
-    w, ph = line.split("\t")
-    toks = ph.split()
-    merged = []
-    i = 0
-    while i < len(toks):
-        t = toks[i]
-        if t == "\u02c8" and i + 1 < len(toks):
-            merged.append("'" + toks[i + 1]); i += 2
-        elif t.startswith("\u02c8") and len(t) > 1:
-            merged.append("'" + t[1:]); i += 1
-        else:
-            merged.append(t); i += 1
-    out.write(w.lower() + "\t" + " ".join(merged) + "\n")
-    n += 1
-out.close()
-print("lexicon words", n)
-PY
+          python3 make_lex.py
           ls -l app/src/main/assets
       - name: sdk
         run: |
