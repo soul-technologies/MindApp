@@ -57,6 +57,8 @@ class MainActivity : Activity() {
     private lateinit var speakBtn: TextView
     private var autoSpeak = false
     private var voiceBusy = false
+    private val ctlOf = HashMap<TextView, TextView>()
+    private var speakingCtl: TextView? = null
 
     private var modelReady = false
     private var generating = false
@@ -164,13 +166,14 @@ class MainActivity : Activity() {
         header.addView(live)
 
         speakBtn = TextView(this)
-        speakBtn.textSize = 20f
-        speakBtn.setPadding(dp(8), dp(2), dp(8), dp(2))
+        speakBtn.textSize = 12f
+        speakBtn.setPadding(dp(8), dp(4), dp(8), dp(4))
         speakBtn.setOnClickListener {
             autoSpeak = !autoSpeak
             getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("auto", autoSpeak).apply()
-            paintSpeakBtn()
             if (!autoSpeak) voice.stop()
+            paintSpeakBtn()
+            renderChat()
         }
         header.addView(speakBtn)
 
@@ -295,6 +298,16 @@ class MainActivity : Activity() {
         addConnRow(d, "GitHub")
         addConnRow(d, "المتصفح")
 
+        val settingsBtn = Button(this)
+        settingsBtn.text = "الإعدادات"
+        settingsBtn.isAllCaps = false
+        settingsBtn.setTextColor(ink)
+        settingsBtn.background = round(Color.parseColor("#1D1D21"), 18)
+        settingsBtn.setOnClickListener { closeDrawer(); openSettings() }
+        val sbp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        sbp.topMargin = dp(14)
+        d.addView(settingsBtn, sbp)
+
         return d
     }
 
@@ -342,6 +355,151 @@ class MainActivity : Activity() {
         st.textSize = 12f
         row.addView(st)
         parent.addView(row)
+    }
+
+    private fun openSettings() {
+        val root = FrameLayout(this)
+        root.setBackgroundColor(bgPage)
+
+        val scroll = ScrollView(this)
+        val col = LinearLayout(this)
+        col.orientation = LinearLayout.VERTICAL
+        col.setPadding(dp(16), dp(16), dp(16), dp(24))
+        col.layoutDirection = View.LAYOUT_DIRECTION_RTL
+
+        val title = TextView(this)
+        title.text = "الإعدادات"
+        title.setTextColor(ink)
+        title.textSize = 20f
+        title.setTypeface(null, Typeface.BOLD)
+        col.addView(title)
+
+        col.addView(sectionLabel("سطر النظام عند رسالة عربية"))
+        val arField = settingsField(lineArabic())
+        arField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                sysPrefs().edit().putString("ar", s?.toString() ?: "").apply()
+            }
+        })
+        col.addView(arField)
+
+        val arReset = TextView(this)
+        arReset.text = "استعادة الافتراضي"
+        arReset.setTextColor(accent)
+        arReset.textSize = 12f
+        arReset.setPadding(dp(4), dp(6), dp(4), dp(10))
+        arReset.setOnClickListener {
+            sysPrefs().edit().putString("ar", sysArabic).apply()
+            arField.setText(sysArabic)
+        }
+        col.addView(arReset)
+
+        col.addView(sectionLabel("سطر النظام عند رسالة إنجليزية"))
+        val enField = settingsField(lineEnglish())
+        enField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                sysPrefs().edit().putString("en", s?.toString() ?: "").apply()
+            }
+        })
+        col.addView(enField)
+
+        val enReset = TextView(this)
+        enReset.text = "استعادة الافتراضي"
+        enReset.setTextColor(accent)
+        enReset.textSize = 12f
+        enReset.setPadding(dp(4), dp(6), dp(4), dp(10))
+        enReset.setOnClickListener {
+            sysPrefs().edit().putString("en", sysEnglish).apply()
+            enField.setText(sysEnglish)
+        }
+        col.addView(enReset)
+
+        col.addView(sectionLabel("الموديل"))
+        col.addView(infoRow("الملف", modelFile.name))
+        col.addView(infoRow("حجم السياق", "$nCtx توكن"))
+        col.addView(infoRow("الأنوية", "$nThreads"))
+
+        col.addView(sectionLabel("الذاكرة — حقائق بتتقال في أول كل محادثة جديدة"))
+        val memField = settingsField(memoryText())
+        memField.minLines = 3
+        memField.maxLines = 10
+        val usage = TextView(this)
+        usage.setTextColor(dim)
+        usage.textSize = 11f
+        usage.setPadding(dp(4), dp(6), dp(4), dp(6))
+        usage.text = "بتاخد حوالي ${memoryTokens()} توكن من $nCtx"
+        memField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                saveMemory(s?.toString() ?: "")
+                usage.text = "بتاخد حوالي ${memoryTokens()} توكن من $nCtx"
+            }
+        })
+        col.addView(memField)
+        col.addView(usage)
+        col.addView(infoRow("الملف", memoryFile.absolutePath))
+
+        col.addView(sectionLabel("الذاكرة"))
+        val mem = TextView(this)
+        mem.text = "كل رسالة بتتبعت معاها المحادثة كلها اللي في الشات ده، فالرد بيفتكر اللي قلته في نفس المحادثة. لما تعمل محادثة جديدة، بيبدأ من غير أي حاجة قديمة."
+        mem.setTextColor(dim)
+        mem.textSize = 13f
+        mem.setPadding(dp(4), dp(4), dp(4), dp(16))
+        col.addView(mem)
+
+        val close = Button(this)
+        close.text = "تمام"
+        close.isAllCaps = false
+        close.setTextColor(Color.WHITE)
+        close.background = round(accent, 20)
+        col.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        scroll.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        addContentView(root, lp)
+        close.setOnClickListener { (root.parent as? ViewGroup)?.removeView(root) }
+    }
+
+    private fun settingsField(text: String): EditText {
+        val e = EditText(this)
+        e.setText(text)
+        e.setTextColor(ink)
+        e.textSize = 13f
+        e.background = round(Color.parseColor("#17171A"), 12)
+        e.setPadding(dp(12), dp(10), dp(12), dp(10))
+        e.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+        e.minLines = 2
+        e.maxLines = 4
+        run {
+            val cursor = GradientDrawable()
+            cursor.setColor(accent)
+            cursor.setSize(dp(2), dp(18))
+            e.textCursorDrawable = cursor
+        }
+        return e
+    }
+
+    private fun infoRow(label: String, value: String): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(dp(4), dp(6), dp(4), dp(6))
+        val l = TextView(this)
+        l.text = label
+        l.setTextColor(dim)
+        l.textSize = 13f
+        row.addView(l, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val v = TextView(this)
+        v.text = value
+        v.setTextColor(ink)
+        v.textSize = 13f
+        row.addView(v)
+        return row
     }
 
     private fun openDrawer() {
@@ -411,6 +569,7 @@ class MainActivity : Activity() {
 
     private fun renderChat() {
         chat.removeAllViews()
+        ctlOf.clear()
         for (m in current.msgs) addBubble(m.text, m.role == "user")
     }
 
@@ -433,11 +592,13 @@ class MainActivity : Activity() {
         } else {
             row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             val sp = TextView(this)
-            sp.text = "\uD83D\uDD0A"
-            sp.textSize = 16f
-            sp.setTextColor(dim)
-            sp.setPadding(dp(8), dp(8), dp(2), dp(4))
-            sp.setOnClickListener { speak(tv.text.toString()) }
+            sp.textSize = 12f
+            sp.setPadding(dp(8), dp(6), dp(2), dp(4))
+            sp.setOnClickListener {
+                if (sp === speakingCtl) voice.stop() else speak(tv.text.toString(), sp)
+            }
+            ctlOf[tv] = sp
+            paintCtl(sp)
             row.addView(sp)
         }
         chat.addView(row, lp)
@@ -447,19 +608,32 @@ class MainActivity : Activity() {
 
     private fun paintSpeakBtn() {
         if (!::speakBtn.isInitialized) return
-        speakBtn.text = if (autoSpeak) "\uD83D\uDD0A" else "\uD83D\uDD07"
+        speakBtn.text = if (autoSpeak) "الصوت: مفتوح" else "الصوت: مقفول"
         speakBtn.setTextColor(if (autoSpeak) accent else dim)
     }
 
-    private fun speak(text: String) {
+    private fun paintCtl(ctl: TextView) {
+        val speaking = ctl === speakingCtl
+        when {
+            speaking -> { ctl.text = "قف"; ctl.visibility = View.VISIBLE; ctl.setTextColor(accent) }
+            autoSpeak -> { ctl.visibility = View.GONE }
+            else -> { ctl.text = "\uD83D\uDD0A اسمع"; ctl.visibility = View.VISIBLE; ctl.setTextColor(dim) }
+        }
+    }
+
+    private fun speak(text: String, ctl: TextView? = null) {
         val t = text.trim()
         if (t.isEmpty() || voiceBusy) return
         voiceBusy = true
+        speakingCtl = ctl
+        if (ctl != null) paintCtl(ctl)
         speedLabel.text = "بتكلم…"
         Thread {
             voice.speak(t)
             runOnUiThread {
                 voiceBusy = false
+                speakingCtl = null
+                if (ctl != null) paintCtl(ctl)
                 if (!generating) speedLabel.text = ""
             }
         }.start()
@@ -615,7 +789,7 @@ class MainActivity : Activity() {
                 store.save(current)
                 refreshConversations()
                 finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
-                if (autoSpeak && answer.isNotBlank()) speak(answer)
+                if (autoSpeak && answer.isNotBlank()) speak(answer, bubble?.let { ctlOf[it] })
             }
         }.start()
     }
@@ -631,15 +805,32 @@ class MainActivity : Activity() {
     private val sysArabic = "You are a helpful assistant. Reply in Egyptian Arabic by default, and in English when the user writes in English."
     private val sysEnglish = "You are a helpful assistant."
 
+    private fun sysPrefs() = getSharedPreferences("sys", MODE_PRIVATE)
+
+    private val memoryFile by lazy { File(filesDir, "memory.txt") }
+
+    private fun memoryText(): String =
+        try { if (memoryFile.exists()) memoryFile.readText().trim() else "" } catch (e: Exception) { "" }
+
+    private fun saveMemory(text: String) {
+        try { memoryFile.writeText(text) } catch (e: Exception) { }
+    }
+
+    private fun memoryTokens(): Int = Math.ceil(memoryText().length / 3.0).toInt()
+    private fun lineArabic() = sysPrefs().getString("ar", sysArabic) ?: sysArabic
+    private fun lineEnglish() = sysPrefs().getString("en", sysEnglish) ?: sysEnglish
+
     private fun systemLine(): String {
         val last = current.msgs.lastOrNull { it.role == "user" }?.text ?: ""
         val hasArabic = last.any { it in '\u0600'..'\u06FF' }
-        return if (hasArabic) sysArabic else sysEnglish
+        return if (hasArabic) lineArabic() else lineEnglish()
     }
 
     private fun buildPrompt(): String {
         val sb = StringBuilder()
-        sb.append("<|im_start|>system\n").append(systemLine()).append("<|im_end|>\n")
+        val mem = memoryText()
+        val sys = if (mem.isEmpty()) systemLine() else systemLine() + "\n\n" + mem
+        sb.append("<|im_start|>system\n").append(sys).append("<|im_end|>\n")
         for (m in current.msgs) {
             if (m.role == "user") sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
             else sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
