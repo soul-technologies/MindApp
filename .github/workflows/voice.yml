@@ -11,7 +11,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: sources
         run: |
-          if [ -f sources2.tar.bz2 ]; then tar xjf sources2.tar.bz2; elif [ -f sources.tar.bz2 ]; then tar xjf sources.tar.bz2; fi
+          echo "using committed sources"
           ls app/src/main/java/com/soultechnologies/soulmind/
       - name: signing key
         run: |
