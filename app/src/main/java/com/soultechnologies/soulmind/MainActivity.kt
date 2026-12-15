@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private var autoSpeak = false
     private var voiceBusy = false
     private val ctlOf = HashMap<TextView, TextView>()
+    private lateinit var tools: Tools
     private var speakingCtl: TextView? = null
 
     private var modelReady = false
@@ -79,6 +80,7 @@ class MainActivity : Activity() {
         current = if (existing.isNotEmpty()) existing[0] else newConv()
         buildUi()
         voice = Voice(filesDir)
+        tools = Tools(this)
         autoSpeak = getSharedPreferences("voice", MODE_PRIVATE).getBoolean("auto", false)
         paintSpeakBtn()
         Thread {
@@ -101,6 +103,7 @@ class MainActivity : Activity() {
     private fun newConv(): Store.Conv {
         val c = Store.Conv(System.currentTimeMillis().toString(), "محادثة جديدة", System.currentTimeMillis())
         store.save(c)
+        if (::tools.isInitialized) tools.resetOnce()
         return c
     }
 
@@ -289,10 +292,9 @@ class MainActivity : Activity() {
         d.addView(cv, vlp)
 
         d.addView(sectionLabel("الأدوات"))
-        addToolRow(d, "فتح تطبيق")
-        addToolRow(d, "فتح لينك")
-        addToolRow(d, "قراءة صفحة")
-        addToolRow(d, "GitHub")
+        addToolSwitch(d, "يفتح تطبيق", listOf(Tools.OPEN_APP))
+        addToolSwitch(d, "يقرا ويكتب ملف انت تختاره", listOf(Tools.READ_FILE, Tools.WRITE_FILE))
+        addToolSwitch(d, "يشغّل أمر", listOf(Tools.RUN_SHELL))
 
         d.addView(sectionLabel("الاتصالات"))
         addConnRow(d, "GitHub")
@@ -335,6 +337,23 @@ class MainActivity : Activity() {
         val sw = Switch(this)
         sw.isChecked = prefs.getBoolean(name, false)
         sw.setOnCheckedChangeListener { _, v -> prefs.edit().putBoolean(name, v).apply() }
+        row.addView(sw)
+        parent.addView(row)
+    }
+
+    private fun addToolSwitch(parent: LinearLayout, name: String, ids: List<String>) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(4), dp(4), dp(4), dp(4))
+        val label = TextView(this)
+        label.text = name
+        label.setTextColor(ink)
+        label.textSize = 13f
+        row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val sw = Switch(this)
+        sw.isChecked = ids.all { tools.enabled(it) }
+        sw.setOnCheckedChangeListener { _, v -> ids.forEach { tools.setEnabled(it, v) } }
         row.addView(sw)
         parent.addView(row)
     }
@@ -452,6 +471,55 @@ class MainActivity : Activity() {
         mem.setPadding(dp(4), dp(4), dp(4), dp(16))
         col.addView(mem)
 
+        col.addView(sectionLabel("الأدوات"))
+        col.addView(infoRow("الفولدر المسموح", tools.treeName()))
+        val pick = TextView(this)
+        pick.text = "اختار فولدر"
+        pick.setTextColor(accent)
+        pick.textSize = 13f
+        pick.setPadding(dp(4), dp(4), dp(4), dp(10))
+        pick.setOnClickListener {
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            try { startActivityForResult(i, 43) } catch (e: Exception) { }
+        }
+        col.addView(pick)
+
+        val always = tools.alwaysList()
+        if (always.isNotEmpty()) {
+            col.addView(sectionLabel("مسموح دايماً — اضغط عشان تلغي"))
+            for (k in always) {
+                val t = TextView(this)
+                t.text = (if (k.startsWith("s:")) "أمر: " else "مسار: ") + k.substring(2)
+                t.setTextColor(dim)
+                t.textSize = 12f
+                t.setPadding(dp(4), dp(6), dp(4), dp(6))
+                t.setOnClickListener {
+                    AlertDialog.Builder(this)
+                        .setMessage("تلغي السماح ده؟")
+                        .setPositiveButton("الغي") { _, _ -> tools.revoke(k); (t.parent as? ViewGroup)?.removeView(t) }
+                        .setNegativeButton("لأ", null)
+                        .show()
+                }
+                col.addView(t)
+            }
+        }
+
+        col.addView(sectionLabel("سجل الأوامر"))
+        val logView = TextView(this)
+        logView.text = tools.logText().ifEmpty { "مفيش حاجة لسه" }
+        logView.setTextColor(dim)
+        logView.textSize = 11f
+        logView.setPadding(dp(4), dp(4), dp(4), dp(6))
+        col.addView(logView)
+        val clear = TextView(this)
+        clear.text = "امسح السجل"
+        clear.setTextColor(accent)
+        clear.textSize = 12f
+        clear.setPadding(dp(4), dp(4), dp(4), dp(12))
+        clear.setOnClickListener { tools.clearLog(); logView.text = "مفيش حاجة لسه" }
+        col.addView(clear)
+
         val close = Button(this)
         close.text = "تمام"
         close.isAllCaps = false
@@ -538,6 +606,7 @@ class MainActivity : Activity() {
             if (c.id == current.id) row.setBackgroundColor(Color.parseColor("#EAF7F1"))
             row.setOnClickListener {
                 current = c
+                tools.resetOnce()
                 renderChat()
                 refreshConversations()
                 closeDrawer()
@@ -654,6 +723,10 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 43 && resultCode == RESULT_OK && data?.data != null) {
+            tools.setTree(data.data!!)
+            return
+        }
         if (requestCode != 42 || resultCode != RESULT_OK || data?.data == null) return
         copyModel(data.data!!)
     }
@@ -730,6 +803,10 @@ class MainActivity : Activity() {
         current.date = System.currentTimeMillis()
         store.save(current)
         addBubble(q, true)
+        startGeneration()
+    }
+
+    private fun startGeneration() {
         bubble = addBubble("…", false)
         generating = true
         stopRequested = false
@@ -789,7 +866,12 @@ class MainActivity : Activity() {
                 store.save(current)
                 refreshConversations()
                 finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
-                if (autoSpeak && answer.isNotBlank()) speak(answer, bubble?.let { ctlOf[it] })
+                val call = tools.parse(answer)
+                if (call != null && tools.enabled(call.name)) {
+                    offerTool(call)
+                } else if (autoSpeak && answer.isNotBlank()) {
+                    speak(answer, bubble?.let { ctlOf[it] })
+                }
             }
         }.start()
     }
@@ -826,14 +908,99 @@ class MainActivity : Activity() {
         return if (hasArabic) lineArabic() else lineEnglish()
     }
 
+    private fun offerTool(call: Tools.Call) {
+        if (!tools.foreground()) {
+            addBubble("مش هشغّل حاجة والتطبيق مقفول أو في الخلفية.", false)
+            return
+        }
+        if (!tools.needsAsk(call)) { runTool(call); return }
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setBackground(round(Color.parseColor("#1D1D21"), 14))
+        card.setPadding(dp(14), dp(12), dp(14), dp(10))
+
+        val head = TextView(this)
+        head.text = call.shown
+        head.setTextColor(ink)
+        head.textSize = 14f
+        card.addView(head)
+
+        val note = TextView(this)
+        note.text = if (call.name == Tools.RUN_SHELL)
+            "بيتنفذ كتطبيق SoulMind نفسه، بصلاحيات التطبيق وجوه."
+        else "محتاج موافقتك قبل ما يتنفذ."
+        note.setTextColor(dim)
+        note.textSize = 11f
+        note.setPadding(0, dp(6), 0, dp(8))
+        card.addView(note)
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+
+        fun button(text: String, color: Int, onTap: () -> Unit): TextView {
+            val b = TextView(this)
+            b.text = text
+            b.setTextColor(color)
+            b.textSize = 13f
+            b.setPadding(dp(10), dp(8), dp(10), dp(8))
+            b.setOnClickListener { onTap() }
+            return b
+        }
+
+        row.addView(button("نفّذ مرة", accent) {
+            card.visibility = View.GONE
+            runTool(call)
+        })
+        if (tools.canAlways(call)) {
+            row.addView(button("اسمح بده دايماً", ink) {
+                tools.allowExact(tools.exactKey(call))
+                card.visibility = View.GONE
+                runTool(call)
+            })
+        }
+        row.addView(button("لأ", dim) {
+            card.visibility = View.GONE
+            tools.log(call, "رفض", "")
+            current.msgs.add(Store.Msg("tool", "المستخدم رفض تنفيذ ${call.name}"))
+            store.save(current)
+        })
+        card.addView(row)
+
+        chat.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun runTool(call: Tools.Call) {
+        tools.allowOnce(call.name)
+        val pending = addBubble("بينفّذ…", false)
+        Thread {
+            val result = tools.run(call)
+            tools.log(call, "نفّذ", result)
+            runOnUiThread {
+                pending.text = result
+                current.msgs.add(Store.Msg("tool", result))
+                current.date = System.currentTimeMillis()
+                store.save(current)
+                if (modelReady && !generating) startGeneration()
+            }
+        }.start()
+    }
+
     private fun buildPrompt(): String {
         val sb = StringBuilder()
         val mem = memoryText()
-        val sys = if (mem.isEmpty()) systemLine() else systemLine() + "\n\n" + mem
+        var sys = if (mem.isEmpty()) systemLine() else systemLine() + "\n\n" + mem
+        val tb = tools.toolsBlock()
+        if (tb.isNotEmpty()) sys = sys + "\n\n" + tb
         sb.append("<|im_start|>system\n").append(sys).append("<|im_end|>\n")
         for (m in current.msgs) {
-            if (m.role == "user") sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
-            else sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
+            when (m.role) {
+                "user" -> sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
+                "tool" -> sb.append("<|im_start|>user\n<tool_response>\n").append(m.text)
+                    .append("\n</tool_response><|im_end|>\n")
+                else -> sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
+            }
         }
         sb.append("<|im_start|>assistant\n")
         sb.append(" thinking\n\n</think>\n\n")

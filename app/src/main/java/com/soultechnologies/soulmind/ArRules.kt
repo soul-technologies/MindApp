@@ -265,7 +265,7 @@ object ArRules {
     fun normalize(text: String): String {
         var t = text.replace('\u2019', '\'').replace('\u2018', '\'')
         t = t.replace(Regex("(?<![\u0621-\u064A])([وف]?[بكلف])\u0640\\s*(?=[\u0621-\u064A])"), "$1")
-        t = t.replace(Regex("\u0640(?![A-Za-z0-9])"), "")
+        t = t.replace(Regex("\\u0640(?!\\s*[A-Za-z\\u00C0-\\u00FF0-9])"), "")
         t = ArNumbers.expand(t)
         t = t.replace(Regex("[\"«»“”()\\[\\]{}<>*_~`|/\\\\]"), " ")
         t = t.replace(Regex("\\s*-\\s*"), " ")
@@ -290,7 +290,8 @@ object ArRules {
             }
         }
         val tail = sb.toString().trim()
-        if (tail.isNotEmpty()) out.add(Pair(tail, ""))
+        if (tail.isNotEmpty()) out.add(Pair(tail, punct.toString()))
+        else if (punct.isNotEmpty() && out.isNotEmpty()) out[out.size - 1] = Pair(out[out.size - 1].first, punct.toString())
         return out
     }
 

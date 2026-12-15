@@ -31,12 +31,14 @@ class Voice(private val dir: File) {
     private val encFile = File(dir, "catt_enc.onnx")
     private val decFile = File(dir, "catt_dec.onnx")
 
-    fun modelsPresent(): Boolean = voiceFile.exists() && encFile.exists() && decFile.exists()
+    fun modelsPresent(): Boolean = voiceFile.exists() && encFile.exists() && decFile.exists() &&
+        File(dir, "en_lex.txt.gz").exists()
 
     /** Copies the bundled models out of assets once. Returns true when all three are on disk. */
     fun install(assets: AssetManager, progress: (Int) -> Unit): Boolean {
         if (modelsPresent()) return true
-        val jobs = listOf("voice.onnx" to voiceFile, "catt_enc.onnx" to encFile, "catt_dec.onnx" to decFile)
+        val jobs = listOf("voice.onnx" to voiceFile, "catt_enc.onnx" to encFile, "catt_dec.onnx" to decFile,
+                          "en_lex.txt.gz" to File(dir, "en_lex.txt.gz"))
         try {
             for ((i, job) in jobs.withIndex()) {
                 val (name, out) = job
@@ -61,6 +63,7 @@ class Voice(private val dir: File) {
             if (!modelsPresent()) { failed = "models missing"; false }
             else {
                 if (catt == null) catt = Catt(encFile.absolutePath, decFile.absolutePath)
+                EnLex.loadFrom(File(dir, "en_lex.txt.gz"))
                 if (tts == null) tts = Tts(voiceFile.absolutePath)
                 ready = true
                 true
@@ -105,10 +108,7 @@ class Voice(private val dir: File) {
     private fun synth(sentence: String): FloatArray? {
         val c = catt ?: return null
         val t = tts ?: return null
-        val dia = c.diacritize(sentence)
-        val parts = ArRules.splitPhrases(dia)
-        if (parts.isEmpty()) return null
-        val phones = ArRules.phonemizePhones(parts.map { it.first }, parts.map { it.second })
+        val phones = Mixed.sentencePhones(sentence, c)
         if (phones.isEmpty()) return null
         val ids = ArrayList<Int>(phones.size + 2)
         val stress = ArrayList<Int>(phones.size + 2)

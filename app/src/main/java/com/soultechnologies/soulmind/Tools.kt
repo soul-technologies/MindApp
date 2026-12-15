@@ -1,0 +1,323 @@
+package com.soultechnologies.soulmind
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.os.PowerManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * The three tools. Everything here runs as the app, with the app's permissions, inside the app's
+ * own sandbox: no root, no other app's data, no network of its own.
+ */
+class Tools(private val act: Activity) {
+
+    companion object {
+        const val OPEN_APP = "open_app"
+        const val READ_FILE = "read_file"
+        const val WRITE_FILE = "write_file"
+        const val RUN_SHELL = "run_shell"
+        const val ALL = "all"
+
+        val LABELS = mapOf(
+            OPEN_APP to "يفتح تطبيق",
+            READ_FILE to "يقرا ملف انت تختاره",
+            WRITE_FILE to "يكتب ملف انت تختاره",
+            RUN_SHELL to "يشغّل أمر"
+        )
+    }
+
+    data class Call(val name: String, val args: JSONObject, val shown: String)
+
+    private val prefs: SharedPreferences get() = act.getSharedPreferences("tools", Context.MODE_PRIVATE)
+    private val logFile: File get() = File(act.filesDir, "tool_log.txt")
+
+    fun enabled(id: String): Boolean = prefs.getBoolean(id, false)
+    fun setEnabled(id: String, on: Boolean) { prefs.edit().putBoolean(id, on).apply() }
+
+    /** A one-line description of what the call will do, for the consent card. */
+    fun describe(c: Call): String = when (c.name) {
+        OPEN_APP -> "هيفتح تطبيق: ${c.args.optString("name")}"
+        READ_FILE -> "هيقرا الملف: ${c.args.optString("path")}"
+        WRITE_FILE -> "هيكتب الملف: ${c.args.optString("path")}"
+        RUN_SHELL -> "هيشغّل الأمر:\n${c.args.optString("command")}"
+        else -> c.shown
+    }
+
+    /** True when this call must ask first. Shell and write always ask unless this exact one was allowed. */
+    fun needsAsk(c: Call): Boolean = when (c.name) {
+        OPEN_APP, READ_FILE -> !allowedOnce(c.name)
+        WRITE_FILE -> !allowedExact("w:" + c.args.optString("path"))
+        RUN_SHELL -> {
+            val cmd = c.args.optString("command")
+            val writes = cmd.contains(">") || cmd.contains("rm ") || cmd.contains("mv ") ||
+                         cmd.contains("cp ") || cmd.contains("mkdir") || cmd.contains("dd ") ||
+                         cmd.contains("chmod") || cmd.contains("touch ")
+            if (writes) true else !allowedExact("s:" + cmd)
+        }
+        else -> true
+    }
+
+    /** Whether the card offers "allow this always" (only for an exact command or an exact path). */
+    fun canAlways(c: Call): Boolean = c.name == RUN_SHELL || c.name == WRITE_FILE
+
+    private fun allowedOnce(id: String): Boolean = prefs.getBoolean("once_$id", false)
+    fun allowOnce(id: String) { prefs.edit().putBoolean("once_$id", true).apply() }
+    fun resetOnce() {
+        val e = prefs.edit()
+        for (k in prefs.all.keys) if (k.startsWith("once_")) e.remove(k)
+        e.apply()
+    }
+
+    private fun allowedExact(key: String): Boolean = prefs.getStringSet("always", emptySet())?.contains(key) == true
+    fun allowExact(key: String) {
+        val s = HashSet(prefs.getStringSet("always", emptySet()) ?: emptySet())
+        s.add(key); prefs.edit().putStringSet("always", s).apply()
+    }
+    fun exactKey(c: Call): String = if (c.name == RUN_SHELL) "s:" + c.args.optString("command") else "w:" + c.args.optString("path")
+    fun alwaysList(): List<String> = (prefs.getStringSet("always", emptySet()) ?: emptySet()).sorted()
+    fun revoke(key: String) {
+        val s = HashSet(prefs.getStringSet("always", emptySet()) ?: emptySet())
+        s.remove(key); prefs.edit().putStringSet("always", s).apply()
+    }
+
+    /** Nothing runs while the screen is off or the app is not in front. */
+    fun foreground(): Boolean {
+        val pm = act.getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (!pm.isInteractive) return false
+        return !act.isFinishing && !act.isDestroyed
+    }
+
+    fun log(c: Call, answer: String, result: String) {
+        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
+        val line = "$ts\t${c.name}\t$answer\t${c.args.toString()}\t${result.replace("\n", " ").take(200)}\n"
+        try { logFile.appendText(line) } catch (e: Exception) { }
+    }
+
+    fun logText(): String = try { if (logFile.exists()) logFile.readText() else "" } catch (e: Exception) { "" }
+    fun clearLog() { try { logFile.writeText("") } catch (e: Exception) { } }
+
+    // ---------------- execution ----------------
+
+    fun run(c: Call): String = try {
+        when (c.name) {
+            OPEN_APP -> openApp(c.args.optString("name"))
+            READ_FILE -> readFile(c.args.optString("path"))
+            WRITE_FILE -> writeFile(c.args.optString("path"), c.args.optString("content"))
+            RUN_SHELL -> shell(c.args.optString("command"))
+            else -> "أداة مش معروفة: ${c.name}"
+        }
+    } catch (e: Exception) {
+        "فشل: ${e.message ?: e.javaClass.simpleName}"
+    }
+
+    private fun openApp(name: String): String {
+        val pm = act.packageManager
+        val want = norm(name)
+        val hits = ArrayList<Pair<String, String>>()   // label, package
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        for (ri in pm.queryIntentActivities(intent, 0)) {
+            val label = ri.loadLabel(pm).toString()
+            hits.add(Pair(label, ri.activityInfo.packageName))
+        }
+        val exact = hits.filter { norm(it.first) == want }
+        val pick = when {
+            exact.size == 1 -> exact[0]
+            exact.isEmpty() && hits.count { norm(it.first).contains(want) } == 1 ->
+                hits.first { norm(it.first).contains(want) }
+            else -> {
+                val near = hits.filter { norm(it.first).contains(want) || want.contains(norm(it.first)) }
+                    .map { it.first }.distinct().take(3)
+                return if (near.isEmpty()) "مفيش تطبيق بالاسم ده"
+                       else "فيه أكتر من احتمال: " + near.joinToString("، ")
+            }
+        }
+        val i = pm.getLaunchIntentForPackage(pick.second) ?: return "التطبيق ${pick.first} مش عارف يتفتح"
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        act.startActivity(i)
+        return "فتحت ${pick.first}"
+    }
+
+    private fun norm(s: String): String = s.lowercase().replace(Regex("[\\u064B-\\u0652\\u0640]"), "").trim()
+
+    private fun rootUri(): Uri? = prefs.getString("tree", null)?.let { Uri.parse(it) }
+
+    fun setTree(uri: Uri) {
+        act.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        prefs.edit().putString("tree", uri.toString()).apply()
+    }
+
+    fun treeName(): String {
+        val r = rootUri() ?: return "مفيش فولدر متختار"
+        return try {
+            DocumentsContract.getTreeDocumentId(r).substringAfterLast(':').ifEmpty { "الذاكرة" }
+        } catch (e: Exception) { "فولدر متختار" }
+    }
+
+    private fun docUri(docId: String): Uri? {
+        val r = rootUri() ?: return null
+        return DocumentsContract.buildDocumentUriUsingTree(r, docId)
+    }
+
+    private fun children(docId: String): List<Triple<String, String, Boolean>> {
+        val r = rootUri() ?: return emptyList()
+        val kids = DocumentsContract.buildChildDocumentsUriUsingTree(r, docId)
+        val out = ArrayList<Triple<String, String, Boolean>>()
+        try {
+            act.contentResolver.query(kids, arrayOf(Document.COLUMN_DISPLAY_NAME, Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE), null, null, null)?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val id = c.getString(1) ?: continue
+                    val isDir = c.getString(2) == Document.MIME_TYPE_DIR
+                    out.add(Triple(name, id, isDir))
+                }
+            }
+        } catch (e: Exception) { }
+        return out
+    }
+
+    /** Walks a relative path from the granted folder and returns the document id. */
+    private fun findDoc(rel: String): String? {
+        val r = rootUri() ?: return null
+        if (rel.contains("..")) return null
+        var cur = DocumentsContract.getTreeDocumentId(r)
+        val parts = rel.trim('/').split('/').filter { it.isNotEmpty() }
+        if (parts.isEmpty()) return null
+        for ((i, p) in parts.withIndex()) {
+            val hit = children(cur).firstOrNull { it.first == p } ?: return null
+            if (i < parts.size - 1 && !hit.third) return null
+            cur = hit.second
+        }
+        return cur
+    }
+
+    private fun readFile(path: String): String {
+        if (rootUri() == null) return "مفيش فولدر متختار. اختار فولدر من الإعدادات الأول."
+        val id = findDoc(path) ?: return "الملف مش موجود: $path"
+        val u = docUri(id) ?: return "مش قادر أوصل للملف"
+        val text = act.contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } ?: return "مش قادر أقرا الملف"
+        val lines = text.lines()
+        return if (lines.size > 200) lines.take(200).joinToString("\n") + "\n… (${lines.size - 200} سطر كمان)" else text
+    }
+
+    private fun writeFile(path: String, content: String): String {
+        val r = rootUri() ?: return "مفيش فولدر متختار. اختار فولدر من الإعدادات الأول."
+        val clean = path.trim('/')
+        val name = clean.substringAfterLast('/')
+        if (name.isEmpty()) return "مسار غلط"
+        val parentRel = if (clean.contains('/')) clean.substringBeforeLast('/') else ""
+        val parentId = if (parentRel.isEmpty()) DocumentsContract.getTreeDocumentId(r) else findDoc(parentRel)
+        if (parentId == null) return "الفولدر مش موجود: $path"
+        val existing = children(parentId).firstOrNull { it.first == name }
+        val u: Uri? = if (existing != null) docUri(existing.second)
+                else try { DocumentsContract.createDocument(act.contentResolver, docUri(parentId)!!, "text/plain", name) } catch (e: Exception) { null }
+        if (u == null) return "مش قادر أعمل الملف"
+        act.contentResolver.openOutputStream(u, "wt")?.bufferedWriter()?.use { it.write(content) } ?: return "مش قادر أكتب الملف"
+        return "كتبت $name (${content.length} حرف)"
+    }
+
+    private fun shell(command: String): String {
+        if (command.isBlank()) return "أمر فاضي"
+        val pb = ProcessBuilder("/system/bin/sh", "-c", command)
+        pb.redirectErrorStream(true)
+        val p = pb.start()
+        val out = StringBuilder()
+        val reader = Thread {
+            try { p.inputStream.bufferedReader().use { r -> out.append(r.readText().take(4000)) } } catch (e: Exception) { }
+        }
+        reader.start()
+        val done = p.waitFor(15, TimeUnit.SECONDS)
+        if (!done) { p.destroyForcibly(); reader.join(500); return "الأمر أخد أكتر من ١٥ ثانية واتوقف" }
+        reader.join(1500)
+        val code = p.exitValue()
+        val text = out.toString().trim()
+        return (if (text.isEmpty()) "(مفيش ناتج)" else text) + "\n(exit $code)"
+    }
+
+    // ---------------- prompt side ----------------
+
+    /** Qwen3's own tools block, or "" when no tool is on. */
+    fun toolsBlock(): String {
+        val on = listOf(OPEN_APP, READ_FILE, WRITE_FILE, RUN_SHELL).filter { enabled(it) }
+        if (on.isEmpty()) return ""
+        val specs = JSONArray()
+        for (id in on) specs.put(spec(id))
+        return "# Tools\n\nYou may call one or more functions to assist with the user query.\n\n" +
+               "You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n" +
+               (0 until specs.length()).joinToString("\n") { specs.getString(it) } + "\n</tools>\n\n" +
+               "For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n" +
+               "<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>"
+    }
+
+    private fun spec(id: String): String {
+        val o = JSONObject()
+        o.put("type", "function")
+        val f = JSONObject()
+        f.put("name", id)
+        val params = JSONObject()
+        params.put("type", "object")
+        val props = JSONObject()
+        val req = JSONArray()
+        when (id) {
+            OPEN_APP -> {
+                props.put("name", JSONObject().put("type", "string").put("description", "اسم التطبيق زي ما هو مكتوب على الموبايل"))
+                req.put("name")
+                f.put("description", "افتح تطبيق مثبت على الموبايل")
+            }
+            READ_FILE -> {
+                props.put("path", JSONObject().put("type", "string").put("description", "مسار الملف جوه الفولدر اللي المستخدم اختاره"))
+                req.put("path")
+                f.put("description", "اقرا ملف نصي من فولدر المستخدم")
+            }
+            WRITE_FILE -> {
+                props.put("path", JSONObject().put("type", "string").put("description", "مسار الملف جوه فولدر المستخدم"))
+                props.put("content", JSONObject().put("type", "string").put("description", "النص اللي هيتكتب"))
+                req.put("path"); req.put("content")
+                f.put("description", "اكتب ملف نصي في فولدر المستخدم")
+            }
+            RUN_SHELL -> {
+                props.put("command", JSONObject().put("type", "string").put("description", "أمر شل واحد يتنفذ كتطبيق SoulMind نفسه"))
+                req.put("command")
+                f.put("description", "شغّل أمر شل بصلاحيات التطبيق")
+            }
+        }
+        params.put("properties", props)
+        params.put("required", req)
+        f.put("parameters", params)
+        o.put("function", f)
+        return o.toString()
+    }
+
+    /** Finds the first tool call in a model answer, or null. */
+    fun parse(answer: String): Call? {
+        val i = answer.indexOf("<tool_call>")
+        if (i < 0) return null
+        val j = answer.indexOf("</tool_call>", i)
+        val body = if (j > i) answer.substring(i + 11, j) else answer.substring(i + 11)
+        val json = body.substring(body.indexOf('{'), body.lastIndexOf('}') + 1)
+        return try {
+            val o = JSONObject(json)
+            val name = o.optString("name")
+            val args = o.optJSONObject("arguments") ?: JSONObject()
+            if (name !in LABELS) null else Call(name, args, describe0(name, args))
+        } catch (e: Exception) { null }
+    }
+
+    private fun describe0(name: String, args: JSONObject): String = when (name) {
+        OPEN_APP -> "هيفتح تطبيق: ${args.optString("name")}"
+        READ_FILE -> "هيقرا الملف: ${args.optString("path")}"
+        WRITE_FILE -> "هيكتب الملف: ${args.optString("path")}"
+        RUN_SHELL -> "هيشغّل الأمر:\n${args.optString("command")}"
+        else -> name
+    }
+}

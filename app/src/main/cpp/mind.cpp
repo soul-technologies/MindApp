@@ -20,6 +20,7 @@ static const llama_vocab * g_vocab = nullptr;
 static uint32_t g_n_ctx = 2048;
 static int32_t g_n_threads = 4;
 static std::mt19937 g_rng(1234567u);
+static std::vector<llama_token> g_recent;   // tokens fed and generated in this run, for the repeat penalty
 
 static void build_context() {
     if (g_model == nullptr) return;
@@ -36,11 +37,22 @@ static void build_context() {
     }
 }
 
-static int sample_id(const float * logits, int n_vocab, float temp, int top_k, float top_p) {
+static int sample_id(const float * logits, int n_vocab, float temp, int top_k, float top_p, float penalty) {
     if (temp <= 0.0f) {
         int best = 0;
         for (int i = 1; i < n_vocab; ++i) if (logits[i] > logits[best]) best = i;
         return best;
+    }
+    if (penalty > 1.0f && !g_recent.empty()) {
+        int from = (int) g_recent.size() - 64;
+        if (from < 0) from = 0;
+        for (int i = from; i < (int) g_recent.size(); ++i) {
+            int t = (int) g_recent[i];
+            if (t >= 0 && t < n_vocab) {
+                float v = logits[t];
+                const_cast<float *>(logits)[t] = v > 0.0f ? v / penalty : v * penalty;
+            }
+        }
     }
     if (top_k <= 0 || top_k > n_vocab) top_k = n_vocab;
     std::vector<int> idx(n_vocab);
@@ -121,6 +133,7 @@ Java_com_soultechnologies_soulmind_Engine_nativeLoad(JNIEnv * env, jobject, jstr
 JNIEXPORT jboolean JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeReset(JNIEnv *, jobject) {
     if (g_model == nullptr) return JNI_FALSE;
+    g_recent.clear();
     if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
     build_context();
     return g_ctx != nullptr ? JNI_TRUE : JNI_FALSE;
@@ -142,6 +155,7 @@ Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, js
     }
     if (n <= 0) return -2;
     toks.resize(n);
+    g_recent = toks;
 
     const int chunk = 192;
     for (int i = 0; i < n; i += chunk) {
@@ -156,13 +170,13 @@ Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, js
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p) {
+Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p, jfloat penalty) {
     if (g_ctx == nullptr) return nullptr;
     const int n_vocab = llama_vocab_n_tokens(g_vocab);
     float * logits = llama_get_logits_ith(g_ctx, -1);
     if (logits == nullptr) return nullptr;
 
-    int id = sample_id(logits, n_vocab, temp, top_k, top_p);
+    int id = sample_id(logits, n_vocab, temp, top_k, top_p, penalty);
     if (llama_vocab_is_eog(g_vocab, id)) return nullptr;
 
     char buf[512];
@@ -170,6 +184,8 @@ Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jflo
     if (len < 0) len = 0;
 
     llama_token tok = id;
+    g_recent.push_back(tok);
+    if (g_recent.size() > 4096) g_recent.erase(g_recent.begin(), g_recent.begin() + 1024);
     llama_batch batch = llama_batch_get_one(&tok, 1);
     if (llama_decode(g_ctx, batch) != 0) {
         LOGE("decode failed on generation step");
