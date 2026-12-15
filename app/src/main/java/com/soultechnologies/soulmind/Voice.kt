@@ -1,6 +1,5 @@
 package com.soultechnologies.soulmind
 
-import android.content.res.AssetManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -14,6 +13,8 @@ class Voice(private val dir: File) {
 
     companion object {
         const val RATE = 24000
+        /** The four files the voice needs. They are not in the APK; they are downloaded or copied in. */
+        val NAMES = listOf("voice.onnx", "catt_enc.onnx", "catt_dec.onnx", "en_lex.txt")
         private const val PAUSE_MS = 450
         private val ENDS = charArrayOf('.', '!', '?', '\u061F', '\u2026', '\n', '\u06D4')
     }
@@ -31,27 +32,63 @@ class Voice(private val dir: File) {
     private val encFile = File(dir, "catt_enc.onnx")
     private val decFile = File(dir, "catt_dec.onnx")
 
-    fun modelsPresent(): Boolean = voiceFile.exists() && encFile.exists() && decFile.exists() &&
-        File(dir, "en_lex.txt").exists()
+    fun fileFor(name: String): File = File(dir, name)
 
-    /** Copies the bundled models out of assets once. Returns true when all three are on disk. */
-    fun install(assets: AssetManager, progress: (Int) -> Unit): Boolean {
-        if (modelsPresent()) return true
-        val jobs = listOf("voice.onnx" to voiceFile, "catt_enc.onnx" to encFile, "catt_dec.onnx" to decFile,
-                          "en_lex.txt" to File(dir, "en_lex.txt"))
-        try {
-            for ((i, job) in jobs.withIndex()) {
-                val (name, out) = job
-                val tmp = File(dir, name + ".part")
-                assets.open(name).use { ins -> tmp.outputStream().use { outs -> ins.copyTo(outs, 1 shl 20) } }
+    fun modelsPresent(): Boolean = NAMES.all { File(dir, it).exists() }
+
+    fun missing(): List<String> = NAMES.filter { !File(dir, it).exists() }
+
+    /**
+     * Downloads the missing files from a release asset folder. Returns null on success,
+     * or a short reason. Calls progress(percent) as bytes arrive.
+     */
+    fun download(baseUrl: String, progress: (Int) -> Unit): String? {
+        val total = NAMES.size
+        for ((i, name) in NAMES.withIndex()) {
+            val out = File(dir, name)
+            if (out.exists()) continue
+            val tmp = File(dir, name + ".part")
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                conn = (java.net.URL(baseUrl.trimEnd('/') + "/" + name).openConnection()
+                        as java.net.HttpURLConnection)
+                conn.connectTimeout = 20000
+                conn.readTimeout = 40000
+                conn.instanceFollowRedirects = true
+                conn.connect()
+                if (conn.responseCode != 200) {
+                    val code = conn.responseCode
+                    conn.disconnect()
+                    return "السيرفر رجّع $code على $name"
+                }
+                val len = conn.contentLengthLong
+                conn.inputStream.use { ins ->
+                    tmp.outputStream().use { outs ->
+                        val buf = ByteArray(1 shl 20)
+                        var done = 0L
+                        while (true) {
+                            val r = ins.read(buf)
+                            if (r <= 0) break
+                            outs.write(buf, 0, r)
+                            done += r
+                            val pct = if (len > 0) ((done * 100L) / len).toInt() else 0
+                            progress(((i * 100) + pct) / total)
+                        }
+                    }
+                }
+                conn.disconnect()
+                if (len > 0 && tmp.length() != len) {
+                    tmp.delete()
+                    return "الملف ناقص: $name"
+                }
                 if (!tmp.renameTo(out)) { tmp.copyTo(out, true); tmp.delete() }
-                progress((i + 1) * 100 / jobs.size)
+            } catch (e: Throwable) {
+                try { conn?.disconnect() } catch (x: Exception) {}
+                tmp.delete()
+                return (e.message ?: e.javaClass.simpleName) + " — $name"
             }
-            return modelsPresent()
-        } catch (e: Exception) {
-            failed = e.message ?: "install failed"
-            return false
         }
+        return if (modelsPresent()) null else "ملفات ناقصة"
     }
 
     /** Loads both ONNX sessions. Call off the main thread. */
