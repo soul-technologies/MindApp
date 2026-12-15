@@ -9,7 +9,7 @@ object Engine {
     external fun nativeLoad(path: String, nCtx: Int, nThreads: Int): String?
     external fun nativeReset(): Boolean
     external fun nativePrompt(text: String): Int
-    external fun nativeNext(temp: Float, topK: Int, topP: Float): ByteArray?
+    external fun nativeNext(temp: Float, topK: Int, topP: Float, penalty: Float): ByteArray?
     external fun nativeFree()
     external fun nativeInfo(): String
 }

@@ -197,9 +197,15 @@ class MainActivity : Activity() {
         input.setTextColor(ink)
         input.setHintTextColor(dim)
         input.textSize = 15f
-        input.background = round(Color.parseColor("#F0F3F6"))
+        input.background = round(Color.parseColor("#17171A"))
         input.setPadding(dp(14), dp(10), dp(14), dp(10))
         input.gravity = Gravity.TOP or Gravity.START
+        run {
+            val cursor = GradientDrawable()
+            cursor.setColor(accent)
+            cursor.setSize(dp(2), dp(20))
+            input.textCursorDrawable = cursor
+        }
         input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         input.maxLines = 5
         row.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -260,7 +266,7 @@ class MainActivity : Activity() {
         search.textSize = 13f
         search.setTextColor(ink)
         search.setHintTextColor(dim)
-        search.background = round(Color.parseColor("#F0F3F6"))
+        search.background = round(Color.parseColor("#17171A"))
         search.setPadding(dp(12), dp(8), dp(12), dp(8))
         search.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -578,7 +584,7 @@ class MainActivity : Activity() {
             var count = 0
             var full = ""
             while (count < maxNew && !stopRequested) {
-                val piece = Engine.nativeNext(0.7f, 40, 0.95f) ?: break
+                val piece = Engine.nativeNext(0.7f, 20, 0.8f, 1.1f) ?: break
                 if (piece.isEmpty()) continue
                 bytes.write(piece)
                 count++
@@ -622,14 +628,24 @@ class MainActivity : Activity() {
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
+    private val sysArabic = "You are a helpful assistant. Reply in Egyptian Arabic by default, and in English when the user writes in English."
+    private val sysEnglish = "You are a helpful assistant."
+
+    private fun systemLine(): String {
+        val last = current.msgs.lastOrNull { it.role == "user" }?.text ?: ""
+        val hasArabic = last.any { it in '\u0600'..'\u06FF' }
+        return if (hasArabic) sysArabic else sysEnglish
+    }
+
     private fun buildPrompt(): String {
         val sb = StringBuilder()
+        sb.append("<|im_start|>system\n").append(systemLine()).append("<|im_end|>\n")
         for (m in current.msgs) {
             if (m.role == "user") sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
             else sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
         }
         sb.append("<|im_start|>assistant\n")
-        sb.append("</think>\n\n")
+        sb.append(" thinking\n\n</think>\n\n")
         return sb.toString()
     }
 
