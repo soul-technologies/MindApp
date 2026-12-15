@@ -169,6 +169,20 @@ Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, js
     return n;
 }
 
+JNIEXPORT jint JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeCount(JNIEnv * env, jobject, jstring jtext) {
+    if (g_vocab == nullptr) return -1;
+    const char * text = env->GetStringUTFChars(jtext, nullptr);
+    std::string t(text);
+    env->ReleaseStringUTFChars(jtext, text);
+
+    int n_max = (int) t.size() + 64;
+    std::vector<llama_token> toks(n_max);
+    int n = llama_tokenize(g_vocab, t.c_str(), (int32_t) t.size(), toks.data(), (int32_t) toks.size(), true, true);
+    if (n < 0) return -n;
+    return n;
+}
+
 JNIEXPORT jbyteArray JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p, jfloat penalty) {
     if (g_ctx == nullptr) return nullptr;
@@ -189,6 +203,7 @@ Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jflo
     llama_batch batch = llama_batch_get_one(&tok, 1);
     if (llama_decode(g_ctx, batch) != 0) {
         LOGE("decode failed on generation step");
+        return nullptr;
     }
 
     jbyteArray out = env->NewByteArray(len);
