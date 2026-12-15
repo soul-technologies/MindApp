@@ -1,0 +1,75 @@
+name: voice
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: build
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: sources
+        run: |
+          if [ -f sources.tar.bz2 ]; then tar xjf sources.tar.bz2; fi
+          ls app/src/main/java/com/soultechnologies/soulmind/
+      - name: signing key
+        run: |
+          if [ ! -f signing/mind.jks ]; then
+            mkdir -p signing
+            keytool -genkeypair -keystore signing/mind.jks -storetype PKCS12 -storepass mindmind -keypass mindmind -alias mind -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Mind,O=Soul,C=Egypt"
+            git config user.name "mind-bot"
+            git config user.email "mind-bot@users.noreply.github.com"
+            git add -f signing/mind.jks
+            git commit -m "add signing key"
+            git push origin HEAD:main
+          fi
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: llama.cpp
+        run: git clone --depth 1 --branch b9000 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
+      - name: voice models
+        run: |
+          set -e
+          mkdir -p app/src/main/assets
+          curl -sSL -o app/src/main/assets/voice.onnx https://huggingface.co/oddadmix/tiny-voca-neural-levantine-code-switching/resolve/main/onnx/model.onnx
+          curl -sSL -o /tmp/catt.zip https://github.com/abjadai/catt/releases/download/v2/ed_model_onnx.zip
+          unzip -q -o /tmp/catt.zip -d /tmp/catt
+          cp "$(find /tmp/catt -name encoder.onnx | head -1)" app/src/main/assets/catt_enc.onnx
+          cp "$(find /tmp/catt -name decoder.onnx | head -1)" app/src/main/assets/catt_dec.onnx
+          ls -l app/src/main/assets
+      - name: sdk
+        run: |
+          set -x
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: gradle
+        run: |
+          curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q /tmp/g.zip -d /opt
+          echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
+      - name: assemble
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          TAG="v$VER"
+          cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"
+          ls -l "SoulMind-$VER.apk"
+          sha256sum "SoulMind-$VER.apk"
+          gh release delete "$TAG" --yes --cleanup-tag || true
+          gh release create "$TAG" "SoulMind-$VER.apk" --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك، من غير نت."
+      - name: keep sources
+        run: |
+          git config user.name "mind-bot"
+          git config user.email "mind-bot@users.noreply.github.com"
+          rm -f sources.tar.bz2
+          git add -A app/src/main/java app/build.gradle.kts
+          git commit -m "voice sources from build" || true
+          git push origin HEAD:main || true
