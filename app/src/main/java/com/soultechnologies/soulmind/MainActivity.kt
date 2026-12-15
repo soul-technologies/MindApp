@@ -68,9 +68,9 @@ class MainActivity : Activity() {
     private var lastUiAt = 0L
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
-    private val nCtx = 2048
+    private val nCtx = 3072
     private val nThreads = 4
-    private val maxNew = 400
+    private val maxNew = 300
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -436,6 +436,64 @@ class MainActivity : Activity() {
             enField.setText(sysEnglish)
         }
         col.addView(enReset)
+
+        col.addView(sectionLabel("أمثلة الرد عند رسالة عربية"))
+        val noteAr = TextView(this)
+        noteAr.text = "كل مثال سطرين: كلامك في سطر، والرد في السطر اللي بعده، وبينهم سطر فاضي. سيبه فاضي لو مش عايز أمثلة."
+        noteAr.setTextColor(dim)
+        noteAr.textSize = 11f
+        noteAr.setPadding(dp(4), 0, dp(4), dp(6))
+        col.addView(noteAr)
+        val fieldAr = settingsField(exArabic())
+        fieldAr.minLines = 4
+        fieldAr.maxLines = 12
+        fieldAr.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                sysPrefs().edit().putString("ex_ar", s?.toString() ?: "").apply()
+            }
+        })
+        col.addView(fieldAr)
+        val resetAr = TextView(this)
+        resetAr.text = "استعادة الافتراضي"
+        resetAr.setTextColor(accent)
+        resetAr.textSize = 12f
+        resetAr.setPadding(dp(4), dp(6), dp(4), dp(10))
+        resetAr.setOnClickListener {
+            sysPrefs().edit().putString("ex_ar", defaultExAr).apply()
+            fieldAr.setText(defaultExAr)
+        }
+        col.addView(resetAr)
+
+        col.addView(sectionLabel("أمثلة الرد عند رسالة إنجليزية"))
+        val noteEn = TextView(this)
+        noteEn.text = "نفس الشكل: سطرين لكل مثال."
+        noteEn.setTextColor(dim)
+        noteEn.textSize = 11f
+        noteEn.setPadding(dp(4), 0, dp(4), dp(6))
+        col.addView(noteEn)
+        val fieldEn = settingsField(exEnglish())
+        fieldEn.minLines = 4
+        fieldEn.maxLines = 12
+        fieldEn.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                sysPrefs().edit().putString("ex_en", s?.toString() ?: "").apply()
+            }
+        })
+        col.addView(fieldEn)
+        val resetEn = TextView(this)
+        resetEn.text = "استعادة الافتراضي"
+        resetEn.setTextColor(accent)
+        resetEn.textSize = 12f
+        resetEn.setPadding(dp(4), dp(6), dp(4), dp(10))
+        resetEn.setOnClickListener {
+            sysPrefs().edit().putString("ex_en", defaultExEn).apply()
+            fieldEn.setText(defaultExEn)
+        }
+        col.addView(resetEn)
 
         col.addView(sectionLabel("الموديل"))
         col.addView(infoRow("الملف", modelFile.name))
@@ -813,7 +871,10 @@ class MainActivity : Activity() {
         action.text = "قف"
 
         var prompt = buildPrompt()
-        while (prompt.length > 3500 && current.msgs.size > 2) {
+        val budget = nCtx - maxNew - 32
+        while (current.msgs.size > 2) {
+            val n = Engine.nativeCount(prompt)
+            if (n < 0 || n <= budget) break
             current.msgs.removeAt(0)
             prompt = buildPrompt()
         }
@@ -834,9 +895,15 @@ class MainActivity : Activity() {
             val bytes = ByteArrayOutputStream()
             var count = 0
             var full = ""
+            var empties = 0
             while (count < maxNew && !stopRequested) {
                 val piece = Engine.nativeNext(0.7f, 20, 0.8f, 1.1f) ?: break
-                if (piece.isEmpty()) continue
+                if (piece.isEmpty()) {
+                    empties++
+                    if (empties > 40) break
+                    continue
+                }
+                empties = 0
                 bytes.write(piece)
                 count++
                 full = decode(bytes.toByteArray())
@@ -902,10 +969,65 @@ class MainActivity : Activity() {
     private fun lineArabic() = sysPrefs().getString("ar", sysArabic) ?: sysArabic
     private fun lineEnglish() = sysPrefs().getString("en", sysEnglish) ?: sysEnglish
 
-    private fun systemLine(): String {
+    private fun lastIsArabic(): Boolean {
         val last = current.msgs.lastOrNull { it.role == "user" }?.text ?: ""
-        val hasArabic = last.any { it in '\u0600'..'\u06FF' }
-        return if (hasArabic) lineArabic() else lineEnglish()
+        return last.any { it in '\u0600'..'\u06FF' }
+    }
+
+    private fun systemLine(): String = if (lastIsArabic()) lineArabic() else lineEnglish()
+
+    private fun think(): String = "<think>\n\n</think>\n\n"
+
+    private val defaultExAr = """
+        كيف نهارك؟
+        نهاري هادي، شوي شغل بالبيت وبعدها طلعت عالسوق.
+
+        شو اسمك؟
+        اسمي لينا، من سوريا.
+
+        مرحبا
+        أهلين فيك.
+
+        شو الجو اليوم؟
+        الجو دافي وشمس، بس بالليل في هوا بارد.
+
+        شو بتعرفي عن تلفوني؟
+        بعرف إنه أندرويد، وما عندي تفاصيل تانية عنّه.
+
+        بدي نظّم وقتي، شو أعمل؟
+        اكتب كل شغلة عندك بورقة وحدة، ورتّبها حسب الأهم، وبلّش بالأصعب.
+
+        عندك نصيحة للنوم؟
+        جرب تطفّي الموبايل قبل النوم بنص ساعة، وتنام بنفس الوقت كل يوم.
+
+        بدي أطبخ شي سريع
+        جرب بيض مع بندورة وخبز، بيخلص بعشر دقايق.
+    """.trimIndent()
+
+    private val defaultExEn = """
+        hi
+        Hi. What do you need?
+
+        what's your name?
+        I'm Lina, from Syria.
+
+        how was your day?
+        Quiet. Some work at home, then I went out.
+    """.trimIndent()
+
+    private fun exArabic(): String = sysPrefs().getString("ex_ar", defaultExAr) ?: defaultExAr
+    private fun exEnglish(): String = sysPrefs().getString("ex_en", defaultExEn) ?: defaultExEn
+
+    private fun examples(): List<Pair<String, String>> {
+        val text = if (lastIsArabic()) exArabic() else exEnglish()
+        val lines = text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        val out = ArrayList<Pair<String, String>>()
+        var i = 0
+        while (i + 1 < lines.size) {
+            out.add(lines[i] to lines[i + 1])
+            i += 2
+        }
+        return out
     }
 
     private fun offerTool(call: Tools.Call) {
@@ -994,16 +1116,20 @@ class MainActivity : Activity() {
         val tb = tools.toolsBlock()
         if (tb.isNotEmpty()) sys = sys + "\n\n" + tb
         sb.append("<|im_start|>system\n").append(sys).append("<|im_end|>\n")
+        for (e in examples()) {
+            sb.append("<|im_start|>user\n").append(e.first).append("<|im_end|>\n")
+            sb.append("<|im_start|>assistant\n").append(think()).append(e.second).append("<|im_end|>\n")
+        }
         for (m in current.msgs) {
             when (m.role) {
                 "user" -> sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
                 "tool" -> sb.append("<|im_start|>user\n<tool_response>\n").append(m.text)
                     .append("\n</tool_response><|im_end|>\n")
-                else -> sb.append("<|im_start|>assistant\n").append(m.text).append("<|im_end|>\n")
+                else -> sb.append("<|im_start|>assistant\n").append(think()).append(m.text).append("<|im_end|>\n")
             }
         }
         sb.append("<|im_start|>assistant\n")
-        sb.append(" thinking\n\n</think>\n\n")
+        sb.append(think())
         return sb.toString()
     }
 
