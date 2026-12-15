@@ -76,16 +76,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         Engine.nativeInit()
         store = Store(filesDir)
-        val existing = store.all()
-        current = if (existing.isNotEmpty()) existing[0] else newConv()
-        buildUi()
         voice = Voice(filesDir)
         tools = Tools(this)
         autoSpeak = getSharedPreferences("voice", MODE_PRIVATE).getBoolean("auto", false)
+        val existing = store.all()
+        current = if (existing.isNotEmpty()) existing[0] else newConv()
+        buildUi()
         paintSpeakBtn()
-        Thread {
-            voice.install(assets) { pct -> runOnUiThread { modelLabel.text = "بجهز الصوت… $pct%" } }
-        }.start()
         renderChat()
         refreshConversations()
         if (modelFile.exists()) loadModel() else askForModel()
@@ -172,6 +169,7 @@ class MainActivity : Activity() {
         speakBtn.textSize = 12f
         speakBtn.setPadding(dp(8), dp(4), dp(8), dp(4))
         speakBtn.setOnClickListener {
+            if (!voice.modelsPresent()) { voiceDialog(); return@setOnClickListener }
             autoSpeak = !autoSpeak
             getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("auto", autoSpeak).apply()
             if (!autoSpeak) voice.stop()
@@ -735,8 +733,94 @@ class MainActivity : Activity() {
 
     private fun paintSpeakBtn() {
         if (!::speakBtn.isInitialized) return
+        if (!voice.modelsPresent()) {
+            speakBtn.text = "الصوت مش منزّل"
+            speakBtn.setTextColor(dim)
+            return
+        }
         speakBtn.text = if (autoSpeak) "الصوت: مفتوح" else "الصوت: مقفول"
         speakBtn.setTextColor(if (autoSpeak) accent else dim)
+    }
+
+    // ---------------- voice files ----------------
+
+    private fun voiceDialog() {
+        val dlg = AlertDialog.Builder(this)
+        dlg.setTitle("الصوت مش منزّل")
+        dlg.setMessage("التطبيق بيشتغل عادي من غير صوت. الصوت محتاج ٤ ملفات، حوالي ١٢٠ م.ب، بتنزل مرة واحدة وبتبقى محفوظة في فولدر التطبيق.\n\nتنزّلها من النت، أو تختار فولدر فيه الملفات الأربعة لو نزّلتها بنفسك.")
+        dlg.setPositiveButton("نزّل من النت") { _, _ -> downloadVoice() }
+        dlg.setNeutralButton("من الموبايل") { _, _ -> pickVoiceFolder() }
+        dlg.setNegativeButton("بعدين", null)
+        dlg.show()
+    }
+
+    private fun downloadVoice() {
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { null }
+        if (ver == null) { speedLabel.text = "مش عارف نسخة التطبيق"; return }
+        val base = "https://github.com/soul-technologies/MindApp/releases/download/v" + ver + "/"
+        speedLabel.text = "بنزّل الصوت… 0%"
+        Thread {
+            val err = voice.download(base) { pct ->
+                runOnUiThread { speedLabel.text = "بنزّل الصوت… $pct%" }
+            }
+            runOnUiThread {
+                if (err == null && voice.modelsPresent()) {
+                    speedLabel.text = "الصوت جاهز"
+                } else {
+                    speedLabel.text = "الصوت مش نزل: " + (err ?: "ملفات ناقصة")
+                }
+                paintSpeakBtn()
+                renderChat()
+            }
+        }.start()
+    }
+
+    private fun pickVoiceFolder() {
+        val i = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+        try {
+            startActivityForResult(i, 44)
+        } catch (e: Exception) {
+            speedLabel.text = "مفيش مدير ملفات"
+        }
+    }
+
+    private fun copyVoiceFrom(tree: android.net.Uri) {
+        speedLabel.text = "بدور على الملفات…"
+        Thread {
+            var copied = 0
+            try {
+                val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(
+                    tree, android.provider.DocumentsContract.getTreeDocumentId(tree)
+                )
+                contentResolver.query(
+                    kids,
+                    arrayOf(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                    ), null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val name = c.getString(1) ?: continue
+                        if (name !in Voice.NAMES) continue
+                        val doc = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                        contentResolver.openInputStream(doc)?.use { ins ->
+                            voice.fileFor(name).outputStream().use { outs -> ins.copyTo(outs, 1 shl 20) }
+                        }
+                        copied++
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { speedLabel.text = "فشل النسخ: " + (e.message ?: "") }
+                return@Thread
+            }
+            runOnUiThread {
+                if (voice.modelsPresent()) speedLabel.text = "الصوت جاهز"
+                else speedLabel.text = "ناقص ملفات — لقيت $copied من ٤"
+                paintSpeakBtn()
+                renderChat()
+            }
+        }.start()
     }
 
     private fun paintCtl(ctl: TextView) {
@@ -751,6 +835,7 @@ class MainActivity : Activity() {
     private fun speak(text: String, ctl: TextView? = null) {
         val t = text.trim()
         if (t.isEmpty() || voiceBusy) return
+        if (!voice.modelsPresent()) { voiceDialog(); return }
         voiceBusy = true
         speakingCtl = ctl
         if (ctl != null) paintCtl(ctl)
@@ -783,6 +868,10 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 43 && resultCode == RESULT_OK && data?.data != null) {
             tools.setTree(data.data!!)
+            return
+        }
+        if (requestCode == 44 && resultCode == RESULT_OK && data?.data != null) {
+            copyVoiceFrom(data.data!!)
             return
         }
         if (requestCode != 42 || resultCode != RESULT_OK || data?.data == null) return
@@ -936,7 +1025,7 @@ class MainActivity : Activity() {
                 val call = tools.parse(answer)
                 if (call != null && tools.enabled(call.name)) {
                     offerTool(call)
-                } else if (autoSpeak && answer.isNotBlank()) {
+                } else if (autoSpeak && answer.isNotBlank() && voice.modelsPresent()) {
                     speak(answer, bubble?.let { ctlOf[it] })
                 }
             }
