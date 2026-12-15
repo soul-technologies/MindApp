@@ -1,7 +1,7 @@
-import gzip, urllib.request
+import urllib.request
 url = "https://huggingface.co/oddadmix/tiny-voca-neural-levantine-code-switching/resolve/main/phonemizer/lexicon.tsv"
 src = urllib.request.urlopen(url).read().decode("utf-8").splitlines()
-out = gzip.open("app/src/main/assets/en_lex.txt.gz", "wt", encoding="utf-8", compresslevel=9)
+out = open("app/src/main/assets/en_lex.txt", "w", encoding="utf-8")
 n = 0
 for line in src:
     line = line.rstrip("\n")
