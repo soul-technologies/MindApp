@@ -53,6 +53,10 @@ class MainActivity : Activity() {
     private lateinit var scrim: View
     private lateinit var convList: LinearLayout
     private lateinit var search: EditText
+    private lateinit var voice: Voice
+    private lateinit var speakBtn: TextView
+    private var autoSpeak = false
+    private var voiceBusy = false
 
     private var modelReady = false
     private var generating = false
@@ -72,6 +76,12 @@ class MainActivity : Activity() {
         val existing = store.all()
         current = if (existing.isNotEmpty()) existing[0] else newConv()
         buildUi()
+        voice = Voice(filesDir)
+        autoSpeak = getSharedPreferences("voice", MODE_PRIVATE).getBoolean("auto", false)
+        paintSpeakBtn()
+        Thread {
+            voice.install(assets) { pct -> runOnUiThread { modelLabel.text = "بجهز الصوت… $pct%" } }
+        }.start()
         renderChat()
         refreshConversations()
         if (modelFile.exists()) loadModel() else askForModel()
@@ -153,6 +163,17 @@ class MainActivity : Activity() {
         live.addView(speedLabel)
         header.addView(live)
 
+        speakBtn = TextView(this)
+        speakBtn.textSize = 20f
+        speakBtn.setPadding(dp(8), dp(2), dp(8), dp(2))
+        speakBtn.setOnClickListener {
+            autoSpeak = !autoSpeak
+            getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("auto", autoSpeak).apply()
+            paintSpeakBtn()
+            if (!autoSpeak) voice.stop()
+        }
+        header.addView(speakBtn)
+
         content.addView(header)
 
         // chat
@@ -188,7 +209,7 @@ class MainActivity : Activity() {
         action.isAllCaps = false
         action.setTextColor(Color.WHITE)
         action.background = round(accent, 22)
-        action.setOnClickListener { if (generating) stopRequested = true else send() }
+        action.setOnClickListener { if (generating) { stopRequested = true; voice.stop() } else send() }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.marginStart = dp(8)
         row.addView(action, lp)
@@ -398,9 +419,44 @@ class MainActivity : Activity() {
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.gravity = if (fromUser) Gravity.END else Gravity.START
         lp.topMargin = dp(8)
-        chat.addView(tv, lp)
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.BOTTOM
+        if (fromUser) {
+            row.addView(tv)
+        } else {
+            row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val sp = TextView(this)
+            sp.text = "\uD83D\uDD0A"
+            sp.textSize = 16f
+            sp.setTextColor(dim)
+            sp.setPadding(dp(8), dp(8), dp(2), dp(4))
+            sp.setOnClickListener { speak(tv.text.toString()) }
+            row.addView(sp)
+        }
+        chat.addView(row, lp)
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
         return tv
+    }
+
+    private fun paintSpeakBtn() {
+        if (!::speakBtn.isInitialized) return
+        speakBtn.text = if (autoSpeak) "\uD83D\uDD0A" else "\uD83D\uDD07"
+        speakBtn.setTextColor(if (autoSpeak) accent else dim)
+    }
+
+    private fun speak(text: String) {
+        val t = text.trim()
+        if (t.isEmpty() || voiceBusy) return
+        voiceBusy = true
+        speedLabel.text = "بتكلم…"
+        Thread {
+            voice.speak(t)
+            runOnUiThread {
+                voiceBusy = false
+                if (!generating) speedLabel.text = ""
+            }
+        }.start()
     }
 
     // ---------------- model ----------------
@@ -553,6 +609,7 @@ class MainActivity : Activity() {
                 store.save(current)
                 refreshConversations()
                 finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
+                if (autoSpeak && answer.isNotBlank()) speak(answer)
             }
         }.start()
     }
@@ -597,5 +654,6 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         try { Engine.nativeFree() } catch (e: Exception) { }
+        try { voice.close() } catch (e: Exception) { }
     }
 }

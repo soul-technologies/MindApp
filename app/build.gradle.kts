@@ -12,8 +12,8 @@ android {
         applicationId = "com.soultechnologies.soulmind"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.0"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
@@ -54,6 +54,9 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging { jniLibs { useLegacyPackaging = true } }
+    androidResources { noCompress += "onnx" }
 }
 
-dependencies { }
+dependencies {
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+}
