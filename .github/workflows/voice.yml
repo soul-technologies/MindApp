@@ -70,6 +70,6 @@ jobs:
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
           rm -f sources.tar.bz2
-          git add -A app/src/main/java app/build.gradle.kts
+          git add app/src/main/java app/src/main/cpp/mind.cpp app/src/main/cpp/CMakeLists.txt app/build.gradle.kts
           git commit -m "voice sources from build" || true
           git push origin HEAD:main || true
