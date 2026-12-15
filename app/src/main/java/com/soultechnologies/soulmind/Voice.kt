@@ -32,13 +32,13 @@ class Voice(private val dir: File) {
     private val decFile = File(dir, "catt_dec.onnx")
 
     fun modelsPresent(): Boolean = voiceFile.exists() && encFile.exists() && decFile.exists() &&
-        File(dir, "en_lex.txt.gz").exists()
+        File(dir, "en_lex.txt").exists()
 
     /** Copies the bundled models out of assets once. Returns true when all three are on disk. */
     fun install(assets: AssetManager, progress: (Int) -> Unit): Boolean {
         if (modelsPresent()) return true
         val jobs = listOf("voice.onnx" to voiceFile, "catt_enc.onnx" to encFile, "catt_dec.onnx" to decFile,
-                          "en_lex.txt.gz" to File(dir, "en_lex.txt.gz"))
+                          "en_lex.txt" to File(dir, "en_lex.txt"))
         try {
             for ((i, job) in jobs.withIndex()) {
                 val (name, out) = job
@@ -63,7 +63,7 @@ class Voice(private val dir: File) {
             if (!modelsPresent()) { failed = "models missing"; false }
             else {
                 if (catt == null) catt = Catt(encFile.absolutePath, decFile.absolutePath)
-                EnLex.loadFrom(File(dir, "en_lex.txt.gz"))
+                EnLex.loadFrom(File(dir, "en_lex.txt"))
                 if (tts == null) tts = Tts(voiceFile.absolutePath)
                 ready = true
                 true

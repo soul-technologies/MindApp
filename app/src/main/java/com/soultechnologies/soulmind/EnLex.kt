@@ -14,9 +14,11 @@ object EnLex {
         if (map != null) return true
         val m = HashMap<String, List<Phone>>(200000)
         try {
-            assets.open("en_lex.txt.gz").use { raw ->
-                GZIPInputStream(raw).use { gz ->
-                    BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { r ->
+            val stream = try { assets.open("en_lex.txt") } catch (e: Exception) { assets.open("en_lex.txt.gz") }
+            stream.use { raw ->
+                val gz = try { GZIPInputStream(raw) } catch (e: Exception) { raw }
+                gz.use { z ->
+                    BufferedReader(InputStreamReader(z, Charsets.UTF_8)).use { r ->
                         var line = r.readLine()
                         while (line != null) {
                             val tab = line.indexOf('\t')
@@ -44,7 +46,9 @@ object EnLex {
         if (map != null) return true
         val m = HashMap<String, List<Phone>>(200000)
         try {
-            java.util.zip.GZIPInputStream(file.inputStream()).use { gz ->
+            val raw0 = file.inputStream()
+            val gz = try { java.util.zip.GZIPInputStream(raw0) } catch (e: Exception) { raw0 }
+            gz.use { gz ->
                 BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { r ->
                     var line = r.readLine()
                     while (line != null) {
