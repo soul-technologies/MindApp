@@ -605,7 +605,7 @@ class MainActivity : Activity() {
 
         col.addView(sectionLabel("الأدوات"))
         col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
-        col.addView(infoRow("الصوت", "Supertonic 3 · F2 · ${voice.lastRate} هرتز"))
+        col.addView(infoRow("الصوت", "Supertonic 3 · speaker id ${Voice.SID} · ${voice.lastRate} هرتز"))
         val pick = TextView(this)
         pick.text = "اختار فولدر"
         pick.setTextColor(accent)
