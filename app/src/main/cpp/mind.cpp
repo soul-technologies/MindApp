@@ -21,6 +21,7 @@ static uint32_t g_n_ctx = 2048;
 static int32_t g_n_threads = 4;
 static std::mt19937 g_rng(1234567u);
 static std::vector<llama_token> g_recent;   // tokens fed and generated in this run, for the repeat penalty
+static std::vector<llama_token> g_tokens;   // exactly the tokens this context holds, in order, so a new turn can reuse the cache
 
 static void build_context() {
     if (g_model == nullptr) return;
@@ -28,10 +29,11 @@ static void build_context() {
     cp.n_ctx = g_n_ctx;
     cp.n_batch = 256;
     cp.n_ubatch = 128;
-    cp.n_threads = g_n_threads;
+    cp.n_threads = g_n_threads > 1 ? g_n_threads - 1 : 1;
     cp.n_threads_batch = g_n_threads;
     cp.n_seq_max = 1;
     g_ctx = llama_init_from_model(g_model, cp);
+    g_tokens.clear();
     if (g_ctx == nullptr) {
         LOGE("context creation failed");
     }
@@ -134,6 +136,7 @@ JNIEXPORT jboolean JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeReset(JNIEnv *, jobject) {
     if (g_model == nullptr) return JNI_FALSE;
     g_recent.clear();
+    g_tokens.clear();
     if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
     build_context();
     return g_ctx != nullptr ? JNI_TRUE : JNI_FALSE;
@@ -157,16 +160,52 @@ Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, js
     toks.resize(n);
     g_recent = toks;
 
+    // Reuse the cache only when the new prompt is the old one plus more at the end, which is
+    // the normal case for the next message in a conversation. Then only the new tail is
+    // decoded and the positions continue exactly where the context stopped. Anything else
+    // (history trimmed, a message deleted, text that tokenizes differently) falls back to a
+    // full decode, so a mismatch costs time, never correctness.
+    size_t start_from = 0;
+    if (!g_tokens.empty() && toks.size() >= g_tokens.size()) {
+        bool prefix_ok = true;
+        for (size_t i = 0; i < g_tokens.size(); ++i) {
+            if (toks[i] != g_tokens[i]) { prefix_ok = false; break; }
+        }
+        if (prefix_ok) {
+            start_from = g_tokens.size();
+        }
+    }
+    if (start_from == 0 && !g_tokens.empty()) {
+        llama_memory_clear(llama_get_memory(g_ctx), true);
+        g_tokens.clear();
+    }
+    if (start_from > 0) {
+        LOGI("prompt reused %d of %d tokens", (int) start_from, (int) toks.size());
+    }
+
     const int chunk = 192;
-    for (int i = 0; i < n; i += chunk) {
-        int m = std::min(chunk, n - i);
-        llama_batch batch = llama_batch_get_one(toks.data() + i, m);
-        if (llama_decode(g_ctx, batch) != 0) {
-            LOGE("decode failed on prompt chunk at %d", i);
+    for (size_t i = start_from; i < toks.size(); i += chunk) {
+        int m = (int) std::min((size_t) chunk, toks.size() - i);
+        llama_batch batch = llama_batch_init(m, 0, 1);
+        for (int j = 0; j < m; ++j) {
+            batch.token[j] = toks[i + j];
+            batch.pos[j] = (llama_pos) (i + j);
+            batch.n_seq_id[j] = 1;
+            batch.seq_id[j][0] = 0;
+            batch.logits[j] = (j == m - 1) ? 1 : 0;
+        }
+        batch.n_tokens = m;
+        int rc = llama_decode(g_ctx, batch);
+        llama_batch_free(batch);
+        if (rc != 0) {
+            LOGE("decode failed on prompt chunk at %d rc=%d", (int) i, rc);
+            llama_memory_clear(llama_get_memory(g_ctx), true);
+            g_tokens.clear();
             return -3;
         }
     }
-    return n;
+    g_tokens.insert(g_tokens.end(), toks.begin() + start_from, toks.end());
+    return (jint) toks.size();
 }
 
 JNIEXPORT jint JNICALL
@@ -198,11 +237,21 @@ Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jflo
     if (len < 0) len = 0;
 
     llama_token tok = id;
+    llama_pos pos = (llama_pos) g_tokens.size();
     g_recent.push_back(tok);
+    g_tokens.push_back(tok);
     if (g_recent.size() > 4096) g_recent.erase(g_recent.begin(), g_recent.begin() + 1024);
-    llama_batch batch = llama_batch_get_one(&tok, 1);
-    if (llama_decode(g_ctx, batch) != 0) {
-        LOGE("decode failed on generation step");
+    llama_batch batch = llama_batch_init(1, 0, 1);
+    batch.token[0] = tok;
+    batch.pos[0] = pos;
+    batch.n_seq_id[0] = 1;
+    batch.seq_id[0][0] = 0;
+    batch.logits[0] = 1;
+    batch.n_tokens = 1;
+    int rc = llama_decode(g_ctx, batch);
+    llama_batch_free(batch);
+    if (rc != 0) {
+        LOGE("decode failed on generation step rc=%d", rc);
         return nullptr;
     }
 
