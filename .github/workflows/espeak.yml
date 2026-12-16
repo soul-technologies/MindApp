@@ -52,6 +52,9 @@ jobs:
               tail -40 /tmp/and.log
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
+            grep -m 6 -E "error:|Error [0-9]|No such file|undefined reference|CMake Error" /tmp/and.log | while IFS= read -r line; do
+              echo "::error::$line"
+            done
             exit 1
           fi
           find build-android -name "libespeak-ng.so" -exec ls -l {} \;
