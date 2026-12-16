@@ -104,7 +104,14 @@ class Tools(private val act: Activity) {
     fun log(c: Call, answer: String, result: String) {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
         val line = "$ts\t${c.name}\t$answer\t${c.args.toString()}\t${result.replace("\n", " ").take(200)}\n"
-        try { logFile.appendText(line) } catch (e: Exception) { }
+        try {
+            // The log is capped: the newest 60 KB stay, older lines are dropped.
+            if (logFile.length() > 200_000L) {
+                val keep = logFile.readText().takeLast(60_000)
+                logFile.writeText(keep)
+            }
+            logFile.appendText(line)
+        } catch (e: Exception) { }
     }
 
     fun logText(): String = try { if (logFile.exists()) logFile.readText() else "" } catch (e: Exception) { "" }
@@ -192,6 +199,22 @@ class Tools(private val act: Activity) {
         val d = defaultDir()
         (d.isDirectory || d.mkdirs()) && d.canWrite() && d.canRead()
     } catch (e: Exception) { false }
+
+    /**
+     * The path settings may show: a real, reachable folder, or "" when there is none.
+     * A path is never shown just because it is the default.
+     */
+    fun shownPath(): String {
+        val r = rootUri()
+        if (r != null) {
+            return try {
+                val docId = DocumentsContract.getTreeDocumentId(r)
+                if (displayName(r, docId) != null) allowedPath() else ""
+            } catch (e: Exception) { "" }
+        }
+        val d = defaultDir()
+        return if (d.isDirectory) d.absolutePath else ""
+    }
 
     /** The full path shown in settings: the picked folder's path, or the default SoulMind path. */
     fun allowedPath(): String {
