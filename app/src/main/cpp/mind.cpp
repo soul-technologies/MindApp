@@ -19,6 +19,19 @@ static llama_context * g_ctx = nullptr;
 static const llama_vocab * g_vocab = nullptr;
 static uint32_t g_n_ctx = 2048;
 static int32_t g_n_threads = 4;
+// Sampling settings, owned by the app. Defaults match what 0.8.4 shipped with.
+static float g_temp = 0.7f;
+static int32_t g_top_k = 20;
+static float g_top_p = 0.8f;
+static float g_min_p = 0.0f;
+static int32_t g_pen_last_n = 1024;
+static float g_repeat = 1.1f;
+static float g_freq = 0.1f;
+static float g_present = 0.0f;
+static float g_dry_mult = 0.8f;
+static float g_dry_base = 1.75f;
+static int32_t g_dry_allowed = 2;
+static int32_t g_dry_last_n = 1024;
 static std::mt19937 g_rng(1234567u);
 static std::vector<llama_token> g_recent;   // tokens fed and generated in this run, for the repeat penalty
 static llama_sampler * g_smpl = nullptr;
@@ -49,15 +62,43 @@ static void build_sampler() {
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
     sp.no_perf = true;
     g_smpl = llama_sampler_chain_init(sp);
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(1024, 1.1f, 0.1f, 0.0f));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(
+        g_pen_last_n, g_repeat, g_freq, g_present));
     static const char * breakers[] = { "\n", "\"", "\n\n", ". ", ", ", "!", "?", ":", ";" };
     llama_sampler_chain_add(g_smpl, llama_sampler_init_dry(
-        g_vocab, llama_model_n_ctx_train(g_model), 0.8f, 1.75f, 2, 1024,
+        g_vocab, llama_model_n_ctx_train(g_model), g_dry_mult, g_dry_base, g_dry_allowed, g_dry_last_n,
         breakers, sizeof(breakers) / sizeof(breakers[0])));
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_k(20));
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_p(0.8f, 1));
-    llama_sampler_chain_add(g_smpl, llama_sampler_init_temp(0.7f));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_k(g_top_k));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_p(g_top_p, 1));
+    if (g_min_p > 0.0f) {
+        llama_sampler_chain_add(g_smpl, llama_sampler_init_min_p(g_min_p, 1));
+    }
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_temp(g_temp));
     llama_sampler_chain_add(g_smpl, llama_sampler_init_dist(1234567u));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeSampler(
+        JNIEnv *, jobject,
+        jfloat temp, jint top_k, jfloat top_p, jfloat min_p,
+        jint pen_last_n, jfloat repeat, jfloat freq, jfloat present,
+        jfloat dry_mult, jfloat dry_base, jint dry_allowed, jint dry_last_n) {
+    g_temp = temp;
+    g_top_k = top_k > 0 ? top_k : 1;
+    g_top_p = top_p > 0.0f && top_p <= 1.0f ? top_p : 1.0f;
+    g_min_p = min_p > 0.0f ? min_p : 0.0f;
+    g_pen_last_n = pen_last_n >= 0 ? pen_last_n : 0;
+    g_repeat = repeat > 0.0f ? repeat : 1.0f;
+    g_freq = freq >= 0.0f ? freq : 0.0f;
+    g_present = present >= 0.0f ? present : 0.0f;
+    g_dry_mult = dry_mult >= 0.0f ? dry_mult : 0.0f;
+    g_dry_base = dry_base > 1.0f ? dry_base : 1.75f;
+    g_dry_allowed = dry_allowed >= 0 ? dry_allowed : 0;
+    g_dry_last_n = dry_last_n >= 0 ? dry_last_n : 0;
+    build_sampler();
+    LOGI("sampler set: temp=%.2f top_k=%d top_p=%.2f min_p=%.2f pen_n=%d repeat=%.2f freq=%.2f present=%.2f dry=%.2f/%.2f/%d/%d",
+         g_temp, g_top_k, g_top_p, g_min_p, g_pen_last_n, g_repeat, g_freq, g_present,
+         g_dry_mult, g_dry_base, g_dry_allowed, g_dry_last_n);
 }
 
 static int sample_id(const float * logits, int n_vocab, float temp, int top_k, float top_p, float penalty) {
