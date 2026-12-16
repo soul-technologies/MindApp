@@ -13,4 +13,9 @@ object Engine {
     external fun nativeNext(temp: Float, topK: Int, topP: Float, penalty: Float): ByteArray?
     external fun nativeFree()
     external fun nativeInfo(): String
+    external fun nativeSampler(
+        temp: Float, topK: Int, topP: Float, minP: Float,
+        penaltyLastN: Int, repeat: Float, freq: Float, present: Float,
+        dryMult: Float, dryBase: Float, dryAllowed: Int, dryLastN: Int
+    )
 }
