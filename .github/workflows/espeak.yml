@@ -55,6 +55,15 @@ jobs:
           SO=$(find build-android -name "libespeak-ng.so" | head -1)
           file "$SO"
           nm -D "$SO" 2>/dev/null | grep -E "espeak_(Initialize|SetVoiceByName|TextToPhonemes)" || true
+      - name: keep the logs whatever happens
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: espeak-logs
+          path: |
+            /tmp/and.log
+            /tmp/host.log
+          if-no-files-found: warn
       - name: keep the so and the data as artifacts
         uses: actions/upload-artifact@v4
         with:
