@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     @Volatile private var stopRequested = false
     private var bubble: TextView? = null
     private var lastUiAt = 0L
+    private var saveWarnedAt = 0L
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
     private val tuning by lazy { Tuning(getSharedPreferences("tune", MODE_PRIVATE)) }
@@ -96,6 +97,9 @@ class MainActivity : Activity() {
         paintSpeakBtn()
         renderChat()
         refreshConversations()
+        if (store.badCount > 0) {
+            chat.addView(noteLine("في ${store.badCount} محادثة قديمة ملفها اتلف ومش قادرة تتقرا — سبناها على جنب ومش هتظهر في القايمة."))
+        }
         tools.normalizeTree()
         if (voiceEngine() == "system") Thread { systemVoice.prepare() }.start()
         if (voice.modelsPresent()) Thread { voice.prepare() }.start()
@@ -106,6 +110,42 @@ class MainActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
+    /** Saves the open conversation. A full disk says so; it never kills the app. */
+    private fun saveConv() {
+        try {
+            store.save(current)
+        } catch (e: Throwable) {
+            val now = System.currentTimeMillis()
+            if (now - saveWarnedAt > 4000) {
+                saveWarnedAt = now
+                speedLabel.text = "مفيش مساحة كفاية على التليفون — الرسالة دي مش محفوظة"
+            }
+        }
+    }
+
+    /** Tokens for a piece of text, from the model's own tokenizer once it is loaded. */
+    private fun tok(s: String): Int {
+        if (s.isEmpty()) return 0
+        val n = try { Engine.nativeCount(s) } catch (e: Throwable) { -1 }
+        return if (n > 0) n else Math.ceil(s.length / 2.4).toInt()
+    }
+
+    private fun atBottom(): Boolean {
+        val child = scroll.getChildAt(0) ?: return true
+        return scroll.scrollY + scroll.height >= child.height - dp(24)
+    }
+
+    /** Follows the answer only when he is already reading the bottom of the chat. */
+    private fun stick() { if (atBottom()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
+
+    private fun startForegroundWork() {
+        try { startForegroundService(Intent(this, GenService::class.java)) } catch (e: Throwable) { }
+    }
+
+    private fun stopForegroundWork() {
+        try { stopService(Intent(this, GenService::class.java)) } catch (e: Throwable) { }
+    }
+
     private fun round(color: Int, radius: Int = 16): GradientDrawable {
         val d = GradientDrawable()
         d.setColor(color)
@@ -115,7 +155,7 @@ class MainActivity : Activity() {
 
     private fun newConv(): Store.Conv {
         val c = Store.Conv(System.currentTimeMillis().toString(), "محادثة جديدة", System.currentTimeMillis())
-        store.save(c)
+        try { store.save(c) } catch (e: Throwable) { }
         if (::tools.isInitialized) tools.resetOnce()
         return c
     }
@@ -516,7 +556,8 @@ class MainActivity : Activity() {
         col.addView(sectionLabel("الموديل"))
         col.addView(infoRow("الملف", modelFile.name))
         col.addView(noteLine("السياق ده أكبر ذاكرة للمحادثة على تليفون ٤ جيجا. أكبر منه يهنج، وأصغر منه تنسى أسرع."))
-        col.addView(noteLine("٤ أنوية للقراءة، و٣ للكتابة عشان الشاشة تفضل سريعة وإنت بتكتب. لو التطبيق سخن، قلّل الرقم ده."))
+        col.addView(noteLine("القراءة بتاخد أنوية أقل من الكتابة، عشان الشاشة تفضل سريعة وإنت بتكتب. لو التطبيق سخن، قلّل الأنوية."))
+        col.addView(infoRow("تكلفة كل رسالة", promptCostText()))
 
         col.addView(sectionLabel("الذاكرة — حقائق بتتقال في أول كل محادثة جديدة"))
         val memField = settingsField(memoryText())
@@ -526,13 +567,13 @@ class MainActivity : Activity() {
         usage.setTextColor(dim)
         usage.textSize = 11f
         usage.setPadding(dp(4), dp(6), dp(4), dp(6))
-        usage.text = "بتاخد حوالي ${memoryTokens()} توكن من $nCtx"
+        usage.text = memoryUsageLine()
         memField.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
                 saveMemory(s?.toString() ?: "")
-                usage.text = "بتاخد حوالي ${memoryTokens()} توكن من $nCtx"
+                usage.text = memoryUsageLine()
             }
         })
         col.addView(memField)
@@ -628,8 +669,17 @@ class MainActivity : Activity() {
         connRow(col, "gemini", "Google AI Studio", "مفتاح Gemini API")
 
         col.addView(sectionLabel("الأدوات"))
-        col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
-        col.addView(infoRow("الصوت", "Supertonic 3 · speaker id ${Voice.SID} · ${voice.lastRate} هرتز"))
+        val folderNow = tools.shownPath()
+        col.addView(infoRow("الفولدر المسموح", if (folderNow.isEmpty()) "مفيش" else folderNow))
+        if (folderNow.isEmpty()) {
+            col.addView(noteLine("مفيش فولدر شغال دلوقتي — يا إما مش موجود يا إما الإذن مرفوض. دوس «رجّع الفولدر الافتراضي» تحت، أو «اختار فولدر» لو عايز فولدر تاني."))
+        }
+        val engineNow = voiceEngine()
+        val engineLine = when (engineNow) {
+            "system" -> if (systemVoice.ready) "صوت تليفونك · ${systemVoice.voiceTag}" else "صوت تليفونك"
+            else -> "Supertonic 3 · speaker ${Voice.SID} · ${voice.lastRate} هرتز"
+        }
+        col.addView(infoRow("الصوت المستخدم", engineLine))
         val group = RadioGroup(this)
         group.orientation = RadioGroup.VERTICAL
         group.setPadding(dp(4), dp(2), dp(4), dp(2))
@@ -637,12 +687,12 @@ class MainActivity : Activity() {
         val engineNames = listOf(
             "صوت تليفونك المصري",
             "Supertonic 3",
-            "KemeTone (لسه مش متاح)"
+            "KemeTone (اتشال)"
         )
         val engineStates = listOf(
             if (systemVoice.ready) "متاح · ${systemVoice.voiceTag}" else if (systemVoice.failed != null) "مش شغال" else "بيتفحص",
             if (voice.modelsPresent()) "متاح" else "محتاج تنزيل",
-            "هينزل في التحديث الجاي"
+            "مش هينزل — استبدلناه بصوت تايني فوكا"
         )
         val currentEngine = voiceEngine()
         for ((i, k) in engineKeys.withIndex()) {
@@ -686,7 +736,12 @@ class MainActivity : Activity() {
             val line = "إزيك يا أحمد، أنا سول مايند. النهاردة الجو حلو، تحب نعمل إيه؟"
             sampleState.text = "بيتكلم…"
             Thread {
-                val useSystem = voiceEngine() == "system" && systemVoice.prepare()
+                val wantSystem = voiceEngine() == "system"
+                if (!wantSystem && !voice.modelsPresent()) {
+                    runOnUiThread { sampleState.text = "الصوت ده مش منزّل — نزّله من «نزّل الصوت» الأول" }
+                    return@Thread
+                }
+                val useSystem = wantSystem && systemVoice.prepare()
                 try {
                     if (useSystem) systemVoice.speak(line) else voice.speak(line)
                 } catch (e: Throwable) {
@@ -695,6 +750,8 @@ class MainActivity : Activity() {
                 }
                 val which = if (useSystem)
                     "النظام · ${systemVoice.voiceTag} · ${systemVoice.rate} هرتز"
+                else if (voice.lastRate <= 0)
+                    "مفيش صوت طالع — Supertonic مش شغال على التليفون ده"
                 else
                     "Supertonic · speaker ${Voice.SID} · ${voice.lastRate} هرتز"
                 runOnUiThread { sampleState.text = "اللي اتكلم: $which" }
@@ -885,6 +942,28 @@ class MainActivity : Activity() {
         chat.removeAllViews()
         ctlOf.clear()
         for ((i, m) in current.msgs.withIndex()) addBubble(m.text, m.role == "user", i)
+        addRetryRow()
+        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    /** Under the last answer: throws it away and asks the model again. */
+    private fun addRetryRow() {
+        if (current.msgs.isEmpty() || current.msgs.last().role != "assistant") return
+        val t = TextView(this)
+        t.text = "جرّب تاني"
+        t.setTextColor(accent)
+        t.textSize = 12f
+        t.setPadding(dp(14), dp(4), dp(14), dp(12))
+        t.setOnClickListener {
+            if (generating) { speedLabel.text = "استنى الرد يخلص"; return@setOnClickListener }
+            if (current.msgs.isNotEmpty() && current.msgs.last().role == "assistant") {
+                current.msgs.removeAt(current.msgs.size - 1)
+                saveConv()
+            }
+            renderChat()
+            startGeneration()
+        }
+        chat.addView(t)
     }
 
     private fun addBubble(text: String, fromUser: Boolean, msgIndex: Int = -1): TextView {
@@ -917,7 +996,7 @@ class MainActivity : Activity() {
             row.addView(sp)
         }
         chat.addView(row, lp)
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        if (fromUser) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } else stick()
         return tv
     }
 
@@ -1290,6 +1369,13 @@ class MainActivity : Activity() {
         btn.setTextColor(accent)
         btn.textSize = 12f
         head.addView(btn)
+        val btn2 = TextView(this)
+        btn2.text = "فصل"
+        btn2.setTextColor(dim)
+        btn2.textSize = 12f
+        btn2.setPadding(dp(10), 0, 0, 0)
+        btn2.visibility = View.GONE
+        head.addView(btn2)
         row.addView(head)
 
         val state = TextView(this)
@@ -1298,31 +1384,73 @@ class MainActivity : Activity() {
         state.setPadding(0, dp(2), 0, 0)
         row.addView(state)
 
+        fun labelOf(): String? = getSharedPreferences("conn", MODE_PRIVATE).getString(id + "_label", null)
+
         fun paint() {
-            val label = getSharedPreferences("conn", MODE_PRIVATE).getString(id + "_label", null)
-            if (secrets.has(id)) {
-                name.text = title
-                state.text = "متصل · " + (label ?: secrets.mask(secrets.get(id)))
-                btn.text = "فصل"
-            } else {
-                name.text = title
+            name.text = title
+            val label = labelOf()
+            if (!secrets.has(id)) {
                 state.text = "مش متصل"
                 btn.text = "اتصال"
+                btn2.visibility = View.GONE
+            } else if (label == null) {
+                // Saved, but the service was never reached to confirm it.
+                state.text = "المفتاح محفوظ، ولسه ما اتأكدش إنه شغال."
+                btn.text = "تحقق"
+                btn2.visibility = View.VISIBLE
+            } else {
+                state.text = "متصل · " + label
+                btn.text = "فصل"
+                btn2.visibility = View.GONE
             }
         }
         paint()
 
-        btn.setOnClickListener {
-            if (secrets.has(id)) {
-                AlertDialog.Builder(this)
-                    .setMessage("تفصل $title؟ المفتاح هيتشال من التليفون.")
-                    .setPositiveButton("افصل") { _, _ ->
+        fun disconnect() {
+            AlertDialog.Builder(this)
+                .setMessage("تفصل $title؟ المفتاح هيتشال من التليفون.")
+                .setPositiveButton("افصل") { _, _ ->
+                    secrets.remove(id)
+                    getSharedPreferences("conn", MODE_PRIVATE).edit().remove(id + "_label").apply()
+                    paint()
+                }
+                .setNegativeButton("لأ", null)
+                .show()
+        }
+
+        fun check(key: String) {
+            state.text = "بنتأكد…"
+            Thread {
+                val r = verify(id, key)
+                val label = r.label
+                runOnUiThread {
+                    if (label != null) {
+                        getSharedPreferences("conn", MODE_PRIVATE).edit().putString(id + "_label", label).apply()
+                        paint()
+                    } else if (r.unreachable) {
+                        // The key stays: an offline phone is not a wrong key.
+                        getSharedPreferences("conn", MODE_PRIVATE).edit().remove(id + "_label").apply()
+                        paint()
+                        state.text = "مش عارف أتأكد دلوقتي — مفيش اتصال. المفتاح لسه محفوظ."
+                        speedLabel.text = "مش عارف أتأكد دلوقتي — جرّب «تحقق» بعدين"
+                    } else {
                         secrets.remove(id)
                         getSharedPreferences("conn", MODE_PRIVATE).edit().remove(id + "_label").apply()
                         paint()
+                        speedLabel.text = "الخدمة رفضت المفتاح ده"
                     }
-                    .setNegativeButton("لأ", null)
-                    .show()
+                }
+            }.start()
+        }
+
+        btn2.setOnClickListener { disconnect() }
+
+        btn.setOnClickListener {
+            if (secrets.has(id)) {
+                val label = labelOf()
+                if (label != null) { disconnect(); return@setOnClickListener }
+                val key = secrets.get(id)
+                if (key != null) check(key) else { paint(); speedLabel.text = "المفتاح مش موجود — دوس اتصال من تاني" }
             } else {
                 val field = EditText(this)
                 field.hint = hint
@@ -1338,19 +1466,7 @@ class MainActivity : Activity() {
                         val v = field.text.toString().trim()
                         if (v.isEmpty()) return@setPositiveButton
                         secrets.put(id, v)
-                        state.text = "بنتأكد…"
-                        Thread {
-                            val label = verify(id, v)
-                            runOnUiThread {
-                                if (label != null) {
-                                    getSharedPreferences("conn", MODE_PRIVATE).edit().putString(id + "_label", label).apply()
-                                } else {
-                                    secrets.remove(id)
-                                }
-                                paint()
-                                if (label == null) speedLabel.text = "المفتاح مش شغال"
-                            }
-                        }.start()
+                        check(v)
                     }
                     .setNegativeButton("إلغاء", null)
                     .show()
@@ -1359,8 +1475,13 @@ class MainActivity : Activity() {
         col.addView(row)
     }
 
-    /** Asks the service itself whether the key works. Returns a label to show, or null. */
-    private fun verify(id: String, key: String): String? = try {
+    /**
+     * What the service said about a key: a label when it works, "refused" when the service
+     * itself rejected it, and "could not tell" when the phone never reached the service.
+     */
+    private class VRes(val label: String?, val unreachable: Boolean)
+
+    private fun verify(id: String, key: String): VRes = try {
         when (id) {
             "github" -> {
                 val c = java.net.URL("https://api.github.com/user").openConnection() as java.net.HttpURLConnection
@@ -1373,8 +1494,14 @@ class MainActivity : Activity() {
                 val body = (if (code in 200..299) c.inputStream else c.errorStream)
                     ?.bufferedReader()?.use { it.readText() } ?: ""
                 c.disconnect()
-                if (code !in 200..299) null
-                else Regex("\"login\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+                when {
+                    code in 200..299 -> {
+                        val login = Regex("\"login\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+                        VRes(login ?: "مفتاح شغال", false)
+                    }
+                    code == 401 -> VRes(null, false)
+                    else -> VRes(null, true)
+                }
             }
             "gemini" -> {
                 val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models?key=" + key)
@@ -1385,11 +1512,15 @@ class MainActivity : Activity() {
                 val code = c.responseCode
                 try { (if (code in 200..299) c.inputStream else c.errorStream)?.close() } catch (e: Exception) { }
                 c.disconnect()
-                if (code in 200..299) "مفتاح شغال" else null
+                when {
+                    code in 200..299 -> VRes("مفتاح شغال", false)
+                    code in 400..499 -> VRes(null, false)
+                    else -> VRes(null, true)
+                }
             }
-            else -> null
+            else -> VRes(null, false)
         }
-    } catch (e: Throwable) { null }
+    } catch (e: Throwable) { VRes(null, true) }
 
     /** Rebuilds the drawer in place, keeping its position and width. */
     private fun rebuildDrawer() {
@@ -1425,7 +1556,7 @@ class MainActivity : Activity() {
             current.title = if (q.length > 40) q.substring(0, 40) else q
         }
         current.date = System.currentTimeMillis()
-        store.save(current)
+        saveConv()
         addBubble(q, true)
         startGeneration()
     }
@@ -1435,14 +1566,21 @@ class MainActivity : Activity() {
         generating = true
         stopRequested = false
         action.text = "قف"
+        startForegroundWork()
 
         var prompt = buildPrompt()
         val budget = nCtx - maxNew - 32
         var promptTokens = Engine.nativeCount(prompt)
+        var dropped = 0
         while (current.msgs.size > 2 && promptTokens > budget) {
             current.msgs.removeAt(0)
+            dropped++
             prompt = buildPrompt()
             promptTokens = Engine.nativeCount(prompt)
+        }
+        if (dropped > 0) {
+            saveConv()
+            chat.addView(noteLine("اتشالوا $dropped رسالة قديمة من المحادثة، عشان الرد الجديد يلاقي مكان في السياق."), chat.childCount - 1)
         }
         if (promptTokens > 0) speedLabel.text = "بجهز الرد… $promptTokens توكن"
 
@@ -1481,7 +1619,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         bubble?.text = shown
                         speedLabel.text = String.format(Locale.US, "%.1f توكن/ث", tps)
-                        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                        stick()
                     }
                 }
             }
@@ -1490,18 +1628,37 @@ class MainActivity : Activity() {
             val genMs = (total - ppMs).coerceAtLeast(1)
             val tps = count * 1000.0 / genMs
             val answer = clean(full)
+            val stopped = stopRequested
             runOnUiThread {
-                bubble?.text = if (answer.isBlank()) "…" else answer
-                current.msgs.add(Store.Msg("assistant", answer))
-                current.date = System.currentTimeMillis()
-                store.save(current)
-                refreshConversations()
-                finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
-                val call = tools.parse(answer)
-                if (call != null && tools.enabled(call.name)) {
-                    offerTool(call)
-                } else if (autoSpeak && answer.isNotBlank() && (voiceEngine() == "system" || voice.modelsPresent())) {
-                    speak(answer, bubble?.let { ctlOf[it] })
+                when {
+                    stopped -> {
+                        // He stopped it: the text stays on screen, marked, and is never saved
+                        // as an answer and never read out.
+                        bubble?.text = if (answer.isBlank()) "اتوقف قبل ما يكتب حاجة" else answer + "\n\n(اتوقف — مش محفوظ)"
+                        finish("اتوقف")
+                    }
+                    answer.isBlank() -> {
+                        bubble?.text = "مردش بحاجة — دوس «جرّب تاني»"
+                        finish("مفيش رد")
+                        addRetryRow()
+                    }
+                    else -> {
+                        bubble?.text = answer
+                        current.msgs.add(Store.Msg("assistant", answer))
+                        current.date = System.currentTimeMillis()
+                        saveConv()
+                        refreshConversations()
+                        finish(String.format(Locale.US, "%.1f توكن/ث · %d توكن", tps, count))
+                        val call = tools.parse(answer)
+                        if (call != null && tools.enabled(call.name)) {
+                            offerTool(call)
+                        } else {
+                            if (autoSpeak && (voiceEngine() == "system" || voice.modelsPresent())) {
+                                speak(answer, bubble?.let { ctlOf[it] })
+                            }
+                            addRetryRow()
+                        }
+                    }
                 }
             }
         }.start()
@@ -1512,7 +1669,8 @@ class MainActivity : Activity() {
         stopRequested = false
         action.text = "ابعت"
         speedLabel.text = message
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        stopForegroundWork()
+        stick()
     }
 
     private val sysArabic = "إنت مساعد مصري بتتكلم مصري زي الناس. جاوب على السؤال اللي اتسأل بالظبط، في أقصر كلام يوصل الإجابة. متحاضرش ومتعظش ومتقولش إنك مجرد مساعد. متعيدش السؤال قبل ما تجاوب. متضيفش شرح زيادة عن اللي اتطلب. الشغل التقني العادي اعمله من غير تعليق. لو حاجة مش هتنفع، قول ليه في سطر واحد واقترح أقرب حاجة تنفع. لو مش عارف، قول مش عارف."
@@ -1529,7 +1687,10 @@ class MainActivity : Activity() {
         try { memoryFile.writeText(text) } catch (e: Exception) { }
     }
 
-    private fun memoryTokens(): Int = Math.ceil(memoryText().length / 3.0).toInt()
+    private fun memoryTokens(): Int = tok(memoryText())
+
+    private fun memoryUsageLine(): String =
+        "بتاخد ${memoryTokens()} توكن من $nCtx" + if (modelReady) "" else " (تقدير — الموديل لسه مش محمّل)"
     private fun lineArabic() = sysPrefs().getString("ar2", sysArabic) ?: sysArabic
     private fun lineEnglish() = sysPrefs().getString("en", sysEnglish) ?: sysEnglish
 
@@ -1648,6 +1809,15 @@ class MainActivity : Activity() {
     private fun exArabic(): String = sysPrefs().getString("ex_ar3", defaultExAr) ?: defaultExAr
     private fun exEnglish(): String = sysPrefs().getString("ex_en2", defaultExEn) ?: defaultExEn
 
+    /** What every single message really carries, so the cost is not a guess. */
+    private fun promptCostText(): String {
+        val ex = examples().sumOf { tok(it.first) + tok(it.second) + 8 }
+        val sys = tok(systemLine()) + tok(memoryText()) + tok(tools.toolsBlock())
+        val hist = current.msgs.sumOf { tok(it.text) + 8 }
+        val out = "الأمثلة ~$ex · التعليمات والذاكرة ~$sys · المحادثة الحالية ~$hist · من أصل $nCtx"
+        return if (modelReady) out else out + "\n(تقدير — الموديل لسه مش محمّل)"
+    }
+
     private fun examples(): List<Pair<String, String>> {
         val text = if (lastIsArabic()) exArabic() else exEnglish()
         val lines = text.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
@@ -1715,7 +1885,7 @@ class MainActivity : Activity() {
             card.visibility = View.GONE
             tools.log(call, "رفض", "")
             current.msgs.add(Store.Msg("tool", "المستخدم رفض تنفيذ ${call.name}"))
-            store.save(current)
+            saveConv()
         })
         card.addView(row)
 
@@ -1733,7 +1903,7 @@ class MainActivity : Activity() {
                 pending.text = result
                 current.msgs.add(Store.Msg("tool", result))
                 current.date = System.currentTimeMillis()
-                store.save(current)
+                saveConv()
                 if (modelReady && !generating) startGeneration()
             }
         }.start()
@@ -1812,6 +1982,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopForegroundWork()
         try { Engine.nativeFree() } catch (e: Exception) { }
         try { voice.close() } catch (e: Exception) { }
     }
