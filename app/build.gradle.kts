@@ -12,8 +12,8 @@ android {
         applicationId = "com.soultechnologies.soulmind"
         minSdk = 29
         targetSdk = 34
-        versionCode = 12
-        versionName = "0.7.0"
+        versionCode = 13
+        versionName = "0.8.0"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
@@ -58,5 +58,7 @@ android {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.19.2")
+    // sherpa-onnx 2.0.4 (Apache-2.0) runs the Supertonic 3 voice on-device.
+    // The AAR is fetched by the build workflow into app/libs; it is not committed.
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
 }
