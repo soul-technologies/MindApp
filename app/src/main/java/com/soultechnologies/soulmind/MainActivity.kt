@@ -1,8 +1,10 @@
 package com.soultechnologies.soulmind
 
 import android.app.Activity
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -87,6 +89,7 @@ class MainActivity : Activity() {
         renderChat()
         refreshConversations()
         if (voice.modelsPresent()) Thread { voice.prepare() }.start()
+        firstRunStorage()
         if (modelFile.exists()) loadModel() else askForModel()
     }
 
@@ -601,7 +604,8 @@ class MainActivity : Activity() {
         col.addView(mem)
 
         col.addView(sectionLabel("الأدوات"))
-        col.addView(infoRow("الفولدر المسموح", tools.treeName()))
+        col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
+        col.addView(infoRow("الصوت", "Supertonic 3 · F2 · ${voice.lastRate} هرتز"))
         val pick = TextView(this)
         pick.text = "اختار فولدر"
         pick.setTextColor(accent)
@@ -613,6 +617,20 @@ class MainActivity : Activity() {
             try { startActivityForResult(i, 43) } catch (e: Exception) { }
         }
         col.addView(pick)
+
+        val defPick = TextView(this)
+        defPick.text = "رجّع الفولدر الافتراضي (SoulMind)"
+        defPick.setTextColor(accent)
+        defPick.textSize = 13f
+        defPick.setPadding(dp(4), dp(4), dp(4), dp(10))
+        defPick.setOnClickListener {
+            tools.clearTree()
+            val made = tools.ensureDefault()
+            if (!made) speedLabel.text = "مش قادر أعمل فولدر SoulMind — محتاج إذن التخزين"
+            rebuildDrawer()
+        }
+        col.addView(defPick)
+        col.addView(noteLine("الفولدر ده بتقدر تفتحه من أي مدير ملفات وتنسخ فيه من أي مكان. الأدوات بتقرا وتكتب جواه بس."))
 
         val always = tools.alwaysList()
         if (always.isNotEmpty()) {
@@ -957,6 +975,54 @@ class MainActivity : Activity() {
     }
 
     // ---------------- model ----------------
+
+    /**
+     * One-time storage setup: the SoulMind folder in shared storage is where the file tools read and
+     * write by default. On Android 10 that needs the storage permission once; if he says no, the app
+     * still works and he can point it at a folder from settings instead.
+     */
+    private fun firstRunStorage() {
+        val p = getSharedPreferences("tools", MODE_PRIVATE)
+        if (p.getBoolean("storage_done", false)) {
+            if (tools.directMode()) Thread { tools.ensureDefault() }.start()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+            p.edit().putBoolean("storage_done", true).apply()
+            if (tools.directMode()) Thread { tools.ensureDefault() }.start()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("فولدر الملفات")
+            .setMessage("هعمل فولدر اسمه SoulMind في ذاكرة التليفون، وتقدر تفتحه من أي مدير ملفات وتنسخ فيه اللي إنت عايزه.\n\nعشان أقدر أقرا وأكتب جواه، محتاج إذن التخزين. بيطلب منك مرة واحدة بس، ومش هيسألك تاني.")
+            .setPositiveButton("موافق") { _, _ ->
+                requestPermissions(
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE), 51
+                )
+            }
+            .setNegativeButton("مش دلوقتي") { _, _ ->
+                p.edit().putBoolean("storage_done", true).apply()
+            }
+            .show()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 51) return
+        getSharedPreferences("tools", MODE_PRIVATE).edit().putBoolean("storage_done", true).apply()
+        val ok = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (ok) {
+            Thread {
+                val made = tools.ensureDefault()
+                runOnUiThread {
+                    speedLabel.text = if (made) "الفولدر جاهز: ${tools.defaultPath()}" else "مش قادر أعمل الفولدر — اختار فولدر من الإعدادات"
+                    rebuildDrawer()
+                }
+            }.start()
+        } else {
+            speedLabel.text = "مفيش إذن تخزين — تقدر تختار فولدر من الإعدادات"
+        }
+    }
 
     private fun askForModel() {
         val i = Intent(Intent.ACTION_OPEN_DOCUMENT)
