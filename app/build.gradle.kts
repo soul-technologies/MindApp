@@ -61,4 +61,10 @@ dependencies {
     // sherpa-onnx 2.0.4 (Apache-2.0) runs the Supertonic 3 voice on-device.
     // The AAR is fetched by the build workflow into app/libs; it is not committed.
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    // ONNX Runtime runs tiny-voca's own ONNX graph.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+
+    // The front end is tested against the model's Python reference, in the build itself.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }
