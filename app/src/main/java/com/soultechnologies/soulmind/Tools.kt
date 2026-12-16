@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.provider.DocumentsContract.Document
 import android.os.PowerManager
 import org.json.JSONArray
@@ -157,11 +158,29 @@ class Tools(private val act: Activity) {
         prefs.edit().putString("tree", uri.toString()).apply()
     }
 
+    /** The chosen folder's real name, or «مفيش» when nothing is chosen. Never a label. */
     fun treeName(): String {
-        val r = rootUri() ?: return "مفيش فولدر متختار"
+        val r = rootUri() ?: return "مفيش"
         return try {
-            DocumentsContract.getTreeDocumentId(r).substringAfterLast(':').ifEmpty { "الذاكرة" }
-        } catch (e: Exception) { "فولدر متختار" }
+            val docId = DocumentsContract.getTreeDocumentId(r)
+            val shown = displayName(r, docId)
+            if (!shown.isNullOrBlank()) return shown
+            val tail = docId.substringAfterLast(':', "")
+            when {
+                tail.isNotBlank() -> tail
+                docId.isNotBlank() -> "ذاكرة الجهاز كلها"
+                else -> "مفيش"
+            }
+        } catch (e: Exception) { "مفيش" }
+    }
+
+    private fun displayName(tree: Uri, docId: String): String? {
+        return try {
+            val doc = DocumentsContract.buildDocumentUriUsingTree(tree, docId)
+            act.contentResolver.query(doc, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            }
+        } catch (e: Exception) { null }
     }
 
     private fun docUri(docId: String): Uri? {
