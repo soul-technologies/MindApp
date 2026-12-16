@@ -3,34 +3,48 @@ package com.soultechnologies.soulmind
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import com.k2fsa.sherpa.onnx.GenerationConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
 import java.io.File
 
 /**
- * Speaks Arabic text with the tiny-voca Levantine voice.
- * Chain: sentence -> CATT diacritizer -> Levantine phonemes -> voice model -> 24 kHz PCM.
+ * Speaks with Supertonic 3 (Supertone, OpenRAIL-M), on-device ONNX through sherpa-onnx.
+ * Voice F2 is speaker 1 of voice.bin. 44.1 kHz mono.
+ *
+ * The seven model files are not in the APK. They are downloaded once from the release
+ * page or copied in from the phone, so the app stays small and the voice can be swapped.
  */
 class Voice(private val dir: File) {
 
     companion object {
-        const val RATE = 24000
-        /** The four files the voice needs. They are not in the APK; they are downloaded or copied in. */
-        val NAMES = listOf("voice.onnx", "catt_enc.onnx", "catt_dec.onnx", "en_lex.txt")
-        private const val PAUSE_MS = 450
+        const val RATE = 44100
+        /** Speaker index inside voice.bin: F1=0, F2=1, F3=2, F4=3, F5=4, M1..M5=5..9. */
+        const val SID = 1
+        /** The seven files the voice needs, in download order. */
+        val NAMES = listOf(
+            "tts.json",
+            "unicode_indexer.bin",
+            "voice.bin",
+            "duration_predictor.int8.onnx",
+            "text_encoder.int8.onnx",
+            "vector_estimator.int8.onnx",
+            "vocoder.int8.onnx"
+        )
+        private const val PAUSE_MS = 260
+        private const val GAIN = 1.8f
         private val ENDS = charArrayOf('.', '!', '?', '\u061F', '\u2026', '\n', '\u06D4')
     }
 
-    @Volatile private var catt: Catt? = null
-    @Volatile private var tts: Tts? = null
+    @Volatile private var tts: OfflineTts? = null
     @Volatile private var loading = false
     @Volatile private var stopFlag = false
     @Volatile var ready = false
         private set
     @Volatile var failed: String? = null
         private set
-
-    private val voiceFile = File(dir, "voice.onnx")
-    private val encFile = File(dir, "catt_enc.onnx")
-    private val decFile = File(dir, "catt_dec.onnx")
 
     fun fileFor(name: String): File = File(dir, name)
 
@@ -53,7 +67,7 @@ class Voice(private val dir: File) {
                 conn = (java.net.URL(baseUrl.trimEnd('/') + "/" + name).openConnection()
                         as java.net.HttpURLConnection)
                 conn.connectTimeout = 20000
-                conn.readTimeout = 40000
+                conn.readTimeout = 60000
                 conn.instanceFollowRedirects = true
                 conn.connect()
                 if (conn.responseCode != 200) {
@@ -91,7 +105,9 @@ class Voice(private val dir: File) {
         return if (modelsPresent()) null else "ملفات ناقصة"
     }
 
-    /** Loads both ONNX sessions. Call off the main thread. */
+    private fun path(name: String): String = File(dir, name).absolutePath
+
+    /** Loads the model. Call off the main thread; takes a few seconds. */
     fun prepare(): Boolean {
         if (ready) return true
         if (loading) return false
@@ -99,9 +115,27 @@ class Voice(private val dir: File) {
         return try {
             if (!modelsPresent()) { failed = "models missing"; false }
             else {
-                if (catt == null) catt = Catt(encFile.absolutePath, decFile.absolutePath)
-                EnLex.loadFrom(File(dir, "en_lex.txt"))
-                if (tts == null) tts = Tts(voiceFile.absolutePath)
+                if (tts == null) {
+                    val cfg = OfflineTtsConfig(
+                        model = OfflineTtsModelConfig(
+                            supertonic = OfflineTtsSupertonicModelConfig(
+                                durationPredictor = path("duration_predictor.int8.onnx"),
+                                textEncoder = path("text_encoder.int8.onnx"),
+                                vectorEstimator = path("vector_estimator.int8.onnx"),
+                                vocoder = path("vocoder.int8.onnx"),
+                                ttsJson = path("tts.json"),
+                                unicodeIndexer = path("unicode_indexer.bin"),
+                                voiceStyle = path("voice.bin")
+                            ),
+                            numThreads = 2,
+                            debug = false,
+                            provider = "cpu"
+                        ),
+                        maxNumSentences = 1,
+                        silenceScale = 0.2f
+                    )
+                    tts = OfflineTts(config = cfg)
+                }
                 ready = true
                 true
             }
@@ -139,42 +173,55 @@ class Voice(private val dir: File) {
             if (buf.length >= 24) { merged.add(buf); buf = "" }
         }
         if (buf.isNotEmpty()) merged.add(buf)
-        return merged.filter { it.any { c -> c in '\u0621'..'\u064A' } }
+        return merged.filter { s -> s.any { c -> c.isLetter() } }
     }
 
-    private fun synth(sentence: String): FloatArray? {
-        val c = catt ?: return null
-        val t = tts ?: return null
-        val phones = Mixed.sentencePhones(sentence, c)
-        if (phones.isEmpty()) return null
-        val ids = ArrayList<Int>(phones.size + 2)
-        val stress = ArrayList<Int>(phones.size + 2)
-        ids.add(1); stress.add(0)
-        for (p in phones) {
-            ids.add(Vocab.IDS[p.p] ?: 4)
-            stress.add(p.stress)
-        }
-        ids.add(2); stress.add(0)
-        val (audio, _) = t.synth(ids, stress)
-        return audio
+    private fun isArabic(s: String): Boolean = s.any { it in '\u0600'..'\u06FF' }
+
+    private fun genConfig(sentence: String): GenerationConfig {
+        val lang = if (isArabic(sentence)) "ar" else "en"
+        return GenerationConfig(
+            silenceScale = 0.2f,
+            speed = 1.0f,
+            sid = SID,
+            numSteps = 5,
+            extra = mapOf("lang" to lang)
+        )
     }
 
     /** Speaks the whole text on the calling thread; returns when done or stopped. */
     fun speak(text: String, onPart: (String) -> Unit = {}) {
         if (!prepare()) return
         stopFlag = false
-        val parts = sentences(text)
+        val engine = tts ?: return
+        val rate = try { engine.sampleRate() } catch (e: Throwable) { RATE }
         var track: AudioTrack? = null
         try {
-            for (s in parts) {
+            for (s in sentences(text)) {
                 if (stopFlag) break
                 onPart(s)
-                val audio = synth(s) ?: continue
+                val cfg = genConfig(s)
+                engine.generateWithConfigAndCallback(text = s, config = cfg) { samples ->
+                    if (stopFlag) {
+                        0
+                    } else {
+                        try {
+                            var t = track
+                            if (t == null) {
+                                t = newTrack(rate)
+                                track = t
+                                t.play()
+                            }
+                            write(t, samples)
+                            1
+                        } catch (e: Throwable) {
+                            failed = e.message ?: e.javaClass.simpleName
+                            0
+                        }
+                    }
+                }
                 if (stopFlag) break
-                if (track == null) track = newTrack()
-                track.play()
-                write(track, audio)
-                writeSilence(track, PAUSE_MS)
+                track?.let { writeSilence(it, rate, PAUSE_MS) }
             }
         } catch (e: Throwable) {
             failed = e.message ?: e.javaClass.simpleName
@@ -184,9 +231,9 @@ class Voice(private val dir: File) {
         }
     }
 
-    private fun newTrack(): AudioTrack {
-        val min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        val size = if (min > 0) min * 2 else 32768
+    private fun newTrack(rate: Int): AudioTrack {
+        val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val size = if (min > 0) min * 2 else 65536
         return AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -197,7 +244,7 @@ class Voice(private val dir: File) {
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(RATE)
+                    .setSampleRate(rate)
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
@@ -207,11 +254,8 @@ class Voice(private val dir: File) {
     }
 
     private fun write(track: AudioTrack, audio: FloatArray) {
-        var peak = 0f
-        for (v in audio) { val a = if (v < 0) -v else v; if (a > peak) peak = a }
-        val gain = if (peak > 0.0001f) 0.95f / peak else 1f
         val buf = ShortArray(audio.size) { i ->
-            val v = (audio[i] * gain).coerceIn(-1f, 1f)
+            val v = (audio[i] * GAIN).coerceIn(-1f, 1f)
             (v * 32767f).toInt().toShort()
         }
         var off = 0
@@ -222,8 +266,8 @@ class Voice(private val dir: File) {
         }
     }
 
-    private fun writeSilence(track: AudioTrack, ms: Int) {
-        val n = RATE * ms / 1000
+    private fun writeSilence(track: AudioTrack, rate: Int, ms: Int) {
+        val n = rate * ms / 1000
         val buf = ShortArray(n)
         var off = 0
         while (off < n && !stopFlag) {
@@ -235,8 +279,8 @@ class Voice(private val dir: File) {
 
     fun close() {
         stop()
-        try { catt?.close() } catch (e: Exception) {}
-        try { tts?.close() } catch (e: Exception) {}
-        catt = null; tts = null; ready = false
+        try { tts?.release() } catch (e: Exception) {}
+        tts = null
+        ready = false
     }
 }

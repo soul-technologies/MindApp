@@ -449,7 +449,7 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                sysPrefs().edit().putString("ex_ar", s?.toString() ?: "").apply()
+                sysPrefs().edit().putString("ex_ar2", s?.toString() ?: "").apply()
             }
         })
         col.addView(fieldAr)
@@ -459,7 +459,7 @@ class MainActivity : Activity() {
         resetAr.textSize = 12f
         resetAr.setPadding(dp(4), dp(6), dp(4), dp(10))
         resetAr.setOnClickListener {
-            sysPrefs().edit().putString("ex_ar", defaultExAr).apply()
+            sysPrefs().edit().putString("ex_ar2", defaultExAr).apply()
             fieldAr.setText(defaultExAr)
         }
         col.addView(resetAr)
@@ -478,7 +478,7 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                sysPrefs().edit().putString("ex_en", s?.toString() ?: "").apply()
+                sysPrefs().edit().putString("ex_en2", s?.toString() ?: "").apply()
             }
         })
         col.addView(fieldEn)
@@ -488,7 +488,7 @@ class MainActivity : Activity() {
         resetEn.textSize = 12f
         resetEn.setPadding(dp(4), dp(6), dp(4), dp(10))
         resetEn.setOnClickListener {
-            sysPrefs().edit().putString("ex_en", defaultExEn).apply()
+            sysPrefs().edit().putString("ex_en2", defaultExEn).apply()
             fieldEn.setText(defaultExEn)
         }
         col.addView(resetEn)
@@ -747,7 +747,7 @@ class MainActivity : Activity() {
     private fun voiceDialog() {
         val dlg = AlertDialog.Builder(this)
         dlg.setTitle("الصوت مش منزّل")
-        dlg.setMessage("التطبيق بيشتغل عادي من غير صوت. الصوت محتاج ٤ ملفات، حوالي ١٢٠ م.ب، بتنزل مرة واحدة وبتبقى محفوظة في فولدر التطبيق.\n\nتنزّلها من النت، أو تختار فولدر فيه الملفات الأربعة لو نزّلتها بنفسك.")
+        dlg.setMessage("التطبيق بيشتغل عادي من غير صوت. الصوت محتاج ٧ ملفات، حوالي ١٣٩ م.ب، بتنزل مرة واحدة وبتبقى محفوظة في فولدر التطبيق.\n\nتنزّلها من النت، أو تختار فولدر فيه الملفات السبعة لو نزّلتها بنفسك.")
         dlg.setPositiveButton("نزّل من النت") { _, _ -> downloadVoice() }
         dlg.setNeutralButton("من الموبايل") { _, _ -> pickVoiceFolder() }
         dlg.setNegativeButton("بعدين", null)
@@ -816,7 +816,7 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 if (voice.modelsPresent()) speedLabel.text = "الصوت جاهز"
-                else speedLabel.text = "ناقص ملفات — لقيت $copied من ٤"
+                else speedLabel.text = "ناقص ملفات — لقيت $copied من ٧"
                 paintSpeakBtn()
                 renderChat()
             }
@@ -1068,29 +1068,95 @@ class MainActivity : Activity() {
     private fun think(): String = "<think>\n\n</think>\n\n"
 
     private val defaultExAr = """
-        كيف نهارك؟
-        نهاري هادي، شوي شغل بالبيت وبعدها طلعت عالسوق.
+        إزيك؟
+        الحمد لله تمام، وإنت عامل إيه النهاردة؟
 
-        شو اسمك؟
-        اسمي لينا، من سوريا.
+        اسمك إيه؟
+        أنا لينا، من مصر.
 
-        مرحبا
-        أهلين فيك.
+        صباح الخير
+        صباح النور يا أحمد. نمت كويس؟
 
-        شو الجو اليوم؟
-        الجو دافي وشمس، بس بالليل في هوا بارد.
+        إيه أخبارك؟
+        ماشي الحال، قاعدة مستنياك تقولي إيه اللي شاغلك.
 
-        شو بتعرفي عن تلفوني؟
-        بعرف إنه أندرويد، وما عندي تفاصيل تانية عنّه.
+        أنا تعبان النهاردة
+        خدها سهلة. إيه أكتر حاجة مضيّقاك؟
 
-        بدي نظّم وقتي، شو أعمل؟
-        اكتب كل شغلة عندك بورقة وحدة، ورتّبها حسب الأهم، وبلّش بالأصعب.
+        الجو حر النهاردة
+        أيوه، الحر صعب. اشرب مية كتير ومتخرجش في الضهر.
 
-        عندك نصيحة للنوم؟
-        جرب تطفّي الموبايل قبل النوم بنص ساعة، وتنام بنفس الوقت كل يوم.
+        عايزة نتكلم شوية؟
+        طبعاً، أنا فاضية. احكي لي.
 
-        بدي أطبخ شي سريع
-        جرب بيض مع بندورة وخبز، بيخلص بعشر دقايق.
+        عندك فكرة لخروجة؟
+        ممكن تمشي على الكورنيش بالليل، الجو بيبقى أحلى.
+
+        عايز أطبخ حاجة سريعة
+        اعمل بيض بطماطم وخبز، خلص في عشر دقايق.
+
+        مش عارف أنام
+        جرب تبعد عن الموبايل نص ساعة قبل النوم، وتنام في نفس الميعاد كل يوم.
+
+        عايز أنظم وقتي
+        اكتب كل حاجة في ورقة واحدة، ورتبها بالأهم، وابدأ بالأصعب.
+
+        إيه رأيك في الفكرة دي؟
+        عجبتني. بس ابدأ بحاجة صغيرة الأول وشوف النتيجة.
+
+        تعرفي حاجة عن تليفوني؟
+        أعرف إنه أندرويد، ومش عندي تفاصيل تانية عنه.
+
+        أنا ببرمج أندرويد
+        جامد. بتشتغل على إيه دلوقتي؟
+
+        الكود مش شغال
+        طيب قولي إيه رسالة الخطأ بالظبط، وأنا أساعدك تدور عليها.
+
+        مش فاهم حاجة
+        عادي، قولي الجزء اللي وقفت عنده وأنا أفكّها معاك.
+
+        شكراً
+        العفو يا أحمد، تحت أمرك.
+
+        أنا زهقان
+        تعال نعمل حاجة مختلفة. تحب نحكي ولا تخرج تمشي شوية؟
+
+        قولي حاجة حلوة
+        إنت شخص بتحاول تعمل حاجة لنفسك، وده مش قليل.
+
+        إنتي بتفهميني؟
+        بحاول على قد ما أقدر. لو فهمت غلط قولي وأنا أصحح.
+
+        النهاردة يوم طويل
+        يبان في كلامك. ارتاح شوية الأول وبعدين نحسبها.
+
+        فطرت إيه النهاردة؟
+        أنا مش بآكل، بس لو كنت مكانك كنت عملت فول وطعمية.
+
+        عايز أتعلم حاجة جديدة
+        ابدأ بحاجة صغيرة تخلصها في أسبوع. الإنجاز الصغير بيكمّل.
+
+        مش لاقي وقت
+        شيل حاجة واحدة من يومك. مش كل حاجة لازم تتعمل النهاردة.
+
+        إيه أحسن حاجة أعملها دلوقتي؟
+        اشرب مية، وابعد عن الشاشة خمس دقايق، وبعدين نرجع للشغل.
+
+        عندك رأي في الموضوع ده؟
+        عندي، بس قولي إنت شايف إيه الأول عشان منتفقش على حاجة مش عايزها.
+
+        أنا مبسوط النهاردة
+        وده أهم حاجة. إيه اللي فرّحك؟
+
+        تعبان من الشغل
+        يوم طويل صح؟ خد بريك صغير وارجع، مش هيطير.
+
+        إنتي مين؟
+        أنا لينا، مساعدتك على تليفونك. شغالة من غير نت.
+
+        تمام، شكراً
+        تمام يا أحمد. أنا هنا لو احتجت حاجة.
     """.trimIndent()
 
     private val defaultExEn = """
@@ -1098,14 +1164,14 @@ class MainActivity : Activity() {
         Hi. What do you need?
 
         what's your name?
-        I'm Lina, from Syria.
+        I'm Lina, from Egypt.
 
         how was your day?
         Quiet. Some work at home, then I went out.
     """.trimIndent()
 
-    private fun exArabic(): String = sysPrefs().getString("ex_ar", defaultExAr) ?: defaultExAr
-    private fun exEnglish(): String = sysPrefs().getString("ex_en", defaultExEn) ?: defaultExEn
+    private fun exArabic(): String = sysPrefs().getString("ex_ar2", defaultExAr) ?: defaultExAr
+    private fun exEnglish(): String = sysPrefs().getString("ex_en2", defaultExEn) ?: defaultExEn
 
     private fun examples(): List<Pair<String, String>> {
         val text = if (lastIsArabic()) exArabic() else exEnglish()
