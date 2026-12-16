@@ -345,3 +345,61 @@ Java_com_soultechnologies_soulmind_Engine_nativeInfo(JNIEnv * env, jobject) {
 }
 
 }
+
+// ---------------- espeak-ng (the Cairene arz voice) ----------------
+// Loaded at runtime so the app carries no link-time dependency on it: if the library or its data
+// is missing, every call here returns an empty string and the caller falls back to another voice.
+#include <dlfcn.h>
+
+namespace {
+using init_fn = int (*)(int, int, const char *, int);
+using voice_fn = int (*)(const char *);
+using phon_fn = const char *(*)(const void **, int, int);
+init_fn p_init = nullptr;
+voice_fn p_voice = nullptr;
+phon_fn p_phon = nullptr;
+bool espeak_ready = false;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeEspeakInit(JNIEnv * env, jobject, jstring jdata) {
+    if (espeak_ready) return JNI_TRUE;
+    void * h = dlopen("libespeak-ng.so", RTLD_NOW);
+    if (h == nullptr) { LOGE("espeak: %s", dlerror()); return JNI_FALSE; }
+    p_init = (init_fn) dlsym(h, "espeak_Initialize");
+    p_voice = (voice_fn) dlsym(h, "espeak_SetVoiceByName");
+    p_phon = (phon_fn) dlsym(h, "espeak_TextToPhonemes");
+    if (p_init == nullptr || p_voice == nullptr || p_phon == nullptr) {
+        LOGE("espeak: missing symbols");
+        return JNI_FALSE;
+    }
+    const char * data = env->GetStringUTFChars(jdata, nullptr);
+    int rate = p_init(2 /* AUDIO_OUTPUT_SYNCHRONOUS */, 0, data, 0);
+    env->ReleaseStringUTFChars(jdata, data);
+    if (rate <= 0) { LOGE("espeak: init failed"); return JNI_FALSE; }
+    if (p_voice("arz") != 0) { LOGE("espeak: arz voice missing"); return JNI_FALSE; }
+    espeak_ready = true;
+    LOGI("espeak ready at %d Hz", rate);
+    return JNI_TRUE;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeIpa(JNIEnv * env, jobject, jstring jtext) {
+    if (!espeak_ready) return env->NewStringUTF("");
+    const char * text = env->GetStringUTFChars(jtext, nullptr);
+    std::string out;
+    const char * p = text;
+    int guard = 0;
+    while (p != nullptr && *p != 0 && guard++ < 4096) {
+        const void * cursor = (const void *) p;
+        const char * ipa = p_phon(&cursor, 1 /* UTF8 */, 0x02 /* IPA */);
+        if (ipa == nullptr) break;
+        if (!out.empty()) out += " ";
+        out += ipa;
+        const char * next = (const char *) cursor;
+        if (next == p) break;
+        p = next;
+    }
+    env->ReleaseStringUTFChars(jtext, text);
+    return env->NewStringUTF(out.c_str());
+}
