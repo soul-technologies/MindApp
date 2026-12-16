@@ -65,6 +65,15 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
           cp build-android/src/libespeak-ng/libespeak-ng.so "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
           ls -l "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+          # the voice itself is data: build it natively and pack only what the phone needs
+          cmake -B build-host -DCMAKE_BUILD_TYPE=Release -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF > /tmp/arz-host.log 2>&1
+          cmake --build build-host -j4 >> /tmp/arz-host.log 2>&1
+          rm -rf /tmp/arzdata && mkdir -p /tmp/arzdata/lang/sem
+          cp build-host/espeak-ng-data/arz_dict build-host/espeak-ng-data/phondata \
+             build-host/espeak-ng-data/phonindex build-host/espeak-ng-data/phontab \
+             build-host/espeak-ng-data/intonations /tmp/arzdata/
+          cp build-host/espeak-ng-data/lang/sem/arz /tmp/arzdata/lang/sem/
+          cd /tmp/arzdata && zip -q -r /tmp/espeak-arz-data.zip . && ls -l /tmp/espeak-arz-data.zip
       - name: gradle
         run: |
           curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
@@ -83,7 +92,7 @@ jobs:
           ls -l "SoulMind-$VER.apk"
           sha256sum "SoulMind-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك. الصوت الجديد (Supertonic 3، صوت F2) مش جوه التطبيق — بينزّل من هنا أول مرة، حوالي ١٣٩ م.ب."
+          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك. الصوت الجديد (Supertonic 3، صوت F2) مش جوه التطبيق — بينزّل من هنا أول مرة، حوالي ١٣٩ م.ب."
       - name: keep sources
         run: |
           git config user.name "mind-bot"
