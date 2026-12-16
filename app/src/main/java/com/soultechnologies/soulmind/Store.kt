@@ -14,6 +14,10 @@ class Store(root: File) {
 
     private val dir = File(root, "conversations").apply { mkdirs() }
 
+    /** How many conversation files could not be read; shown once so nothing disappears silently. */
+    @Volatile var badCount: Int = 0
+        private set
+
     fun all(): List<Conv> {
         val out = ArrayList<Conv>()
         dir.listFiles()?.forEach { f ->
@@ -28,6 +32,9 @@ class Store(root: File) {
                     }
                     out.add(c)
                 } catch (e: Exception) {
+                    badCount++
+                    // Kept aside instead of retried on every launch, and never deleted.
+                    try { f.renameTo(File(dir, f.name + ".bad")) } catch (e2: Exception) { }
                 }
             }
         }
