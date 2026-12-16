@@ -1,0 +1,53 @@
+name: espeak
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fetch the arz fork
+        run: |
+          set -e
+          curl -sSL -o /tmp/arz.tar.gz https://huggingface.co/oddadmix/tiny-voca-neural-egyptian-code-switching/resolve/main/espeak-ng-arz.tar.gz
+          mkdir -p /tmp/arz && tar xzf /tmp/arz.tar.gz -C /tmp/arz
+          ls /tmp/arz | head
+      - name: host build (generates espeak-ng-data with the arz voice)
+        run: |
+          set -e
+          cd /tmp/arz
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF > /tmp/host.log 2>&1
+          cmake --build build -j4 >> /tmp/host.log 2>&1
+          ls -l build/espeak-ng-data/arz_dict build/espeak-ng-data/phondata 2>/dev/null || true
+          du -sh build/espeak-ng-data
+          ls build/espeak-ng-data | grep -E "^arz|phontab|phondata|phonindex|intonations" || true
+      - name: cross build for android arm64
+        env:
+          NDK_VERSION: 27.2.12479018
+        run: |
+          set -e
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          ls "$NDK" >/dev/null
+          cd /tmp/arz
+          cmake -B build-android -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 \
+            -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF -DUSE_ASYNC=OFF \
+            -DBUILD_SHARED_LIBS=ON > /tmp/and.log 2>&1
+          cmake --build build-android -j4 >> /tmp/and.log 2>&1 || { tail -60 /tmp/and.log; exit 1; }
+          find build-android -name "libespeak-ng.so" -exec ls -l {} \;
+          SO=$(find build-android -name "libespeak-ng.so" | head -1)
+          file "$SO"
+          nm -D "$SO" 2>/dev/null | grep -E "espeak_(Initialize|SetVoiceByName|TextToPhonemes)" || true
+      - name: keep the so and the data as artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: espeak-arz-android
+          path: |
+            /tmp/arz/build-android/**/libespeak-ng.so
+            /tmp/arz/build/espeak-ng-data/arz_dict
+            /tmp/arz/build/espeak-ng-data/phondata
+            /tmp/arz/build/espeak-ng-data/phonindex
+            /tmp/arz/build/espeak-ng-data/phontab
+            /tmp/arz/build/espeak-ng-data/intonations
+          if-no-files-found: warn
