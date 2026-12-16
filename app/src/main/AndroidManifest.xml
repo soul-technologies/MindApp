@@ -3,12 +3,17 @@
 
     <!-- The voice is downloaded once from the release page; nothing else uses the network. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only to create and use the SoulMind folder in shared storage on Android 10. Newer
+         Android ignores these; there the folder is picked through the system picker instead. -->
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
 
     <application
         android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="SoulMind"
         android:largeHeap="true"
+        android:requestLegacyExternalStorage="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
