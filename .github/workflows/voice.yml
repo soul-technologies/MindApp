@@ -105,6 +105,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: assemble
         run: |
+          set -o pipefail
           for i in 1 2 3; do
             if gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log; then exit 0; fi
             grep -q "429" /tmp/build.log && { echo "maven rate limit, retry $i"; sleep 30; continue; }
@@ -125,7 +126,7 @@ jobs:
           set -o pipefail
           set -x
           exec > >(tee -a /tmp/pub.log) 2>&1
-          trap 'rc=$?; { echo "## publish step exit $rc"; echo "```"; tail -c 6000 /tmp/pub.log; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          trap 'rc=$?; sleep 1; { echo "## publish step exit $rc"; echo "```"; cat /tmp/pub.log 2>/dev/null | tail -c 6000; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
           TAG="v$VER"
           echo "publishing $TAG"
