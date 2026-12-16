@@ -124,22 +124,17 @@ jobs:
         run: |
           set -o pipefail
           set -x
+          exec > >(tee -a /tmp/pub.log) 2>&1
+          trap 'rc=$?; { echo "## publish step exit $rc"; echo "```"; tail -c 6000 /tmp/pub.log; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
           TAG="v$VER"
           echo "publishing $TAG"
+          ls -l app/build/outputs/apk/release/
           cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"
           ls -l "SoulMind-$VER.apk"
           sha256sum "SoulMind-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          if ! gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك." 2>&1 | tee /tmp/pub.log; then
-            {
-              echo "## publish failed"
-              echo '```'
-              tail -c 4000 /tmp/pub.log
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
+          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
       - name: keep sources
         run: |
           git config user.name "mind-bot"
