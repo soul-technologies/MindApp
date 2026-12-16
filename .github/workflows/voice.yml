@@ -79,6 +79,23 @@ jobs:
           curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q /tmp/g.zip -d /opt
           echo "/opt/gradle-8.7/bin" >> "$GITHUB_PATH"
+      - name: front-end tests
+        run: |
+          set -o pipefail
+          if ! gradle :app:testReleaseUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/tests.log; then
+            {
+              echo "## front-end test failure"
+              echo '```'
+              tail -c 12000 /tmp/tests.log
+              find app/build/test-results -name "*.xml" -exec cat {} \; 2>/dev/null | head -c 20000
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          {
+            echo "## front-end tests passed"
+            grep -E "checked [0-9]+ sentences" /tmp/tests.log | tail -3 || true
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: assemble
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: publish
