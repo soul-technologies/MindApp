@@ -417,7 +417,7 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                sysPrefs().edit().putString("ar", s?.toString() ?: "").apply()
+                sysPrefs().edit().putString("ar2", s?.toString() ?: "").apply()
             }
         })
         col.addView(arField)
@@ -428,7 +428,7 @@ class MainActivity : Activity() {
         arReset.textSize = 12f
         arReset.setPadding(dp(4), dp(6), dp(4), dp(10))
         arReset.setOnClickListener {
-            sysPrefs().edit().putString("ar", sysArabic).apply()
+            sysPrefs().edit().putString("ar2", sysArabic).apply()
             arField.setText(sysArabic)
         }
         col.addView(arReset)
@@ -469,7 +469,7 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                sysPrefs().edit().putString("ex_ar2", s?.toString() ?: "").apply()
+                sysPrefs().edit().putString("ex_ar3", s?.toString() ?: "").apply()
             }
         })
         col.addView(fieldAr)
@@ -479,7 +479,7 @@ class MainActivity : Activity() {
         resetAr.textSize = 12f
         resetAr.setPadding(dp(4), dp(6), dp(4), dp(10))
         resetAr.setOnClickListener {
-            sysPrefs().edit().putString("ex_ar2", defaultExAr).apply()
+            sysPrefs().edit().putString("ex_ar3", defaultExAr).apply()
             fieldAr.setText(defaultExAr)
         }
         col.addView(resetAr)
@@ -590,6 +590,10 @@ class MainActivity : Activity() {
             note.setPadding(dp(4), 0, dp(4), dp(8))
             col.addView(note)
         }
+        col.addView(infoRow("الشغال دلوقتي", String.format(
+            Locale.US, "عقاب %.2f · نافذة %d · DRY %.2f/%d · حرارة %.2f · ب %d",
+            tuning.repeat, tuning.penaltyLastN, tuning.dryMult, tuning.dryLastN, tuning.temp, tuning.topK)))
+
         val tuneReset = TextView(this)
         tuneReset.text = "رجّع الافتراضي"
         tuneReset.setTextColor(accent)
@@ -1511,7 +1515,7 @@ class MainActivity : Activity() {
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private val sysArabic = "You are a helpful assistant. Reply in Egyptian Arabic by default, and in English when the user writes in English."
+    private val sysArabic = "إنت مساعد مصري بتتكلم مصري زي الناس. جاوب على السؤال اللي اتسأل بالظبط، في أقصر كلام يوصل الإجابة. متحاضرش ومتعظش ومتقولش إنك مجرد مساعد. متعيدش السؤال قبل ما تجاوب. متضيفش شرح زيادة عن اللي اتطلب. الشغل التقني العادي اعمله من غير تعليق. لو حاجة مش هتنفع، قول ليه في سطر واحد واقترح أقرب حاجة تنفع. لو مش عارف، قول مش عارف."
     private val sysEnglish = "You are a helpful assistant."
 
     private fun sysPrefs() = getSharedPreferences("sys", MODE_PRIVATE)
@@ -1526,7 +1530,7 @@ class MainActivity : Activity() {
     }
 
     private fun memoryTokens(): Int = Math.ceil(memoryText().length / 3.0).toInt()
-    private fun lineArabic() = sysPrefs().getString("ar", sysArabic) ?: sysArabic
+    private fun lineArabic() = sysPrefs().getString("ar2", sysArabic) ?: sysArabic
     private fun lineEnglish() = sysPrefs().getString("en", sysEnglish) ?: sysEnglish
 
     private fun lastIsArabic(): Boolean {
@@ -1539,96 +1543,96 @@ class MainActivity : Activity() {
     private fun think(): String = "<think>\n\n</think>\n\n"
 
     private val defaultExAr = """
-        إزيك؟
-        الحمد لله تمام، وإنت عامل إيه النهاردة؟
+        إزاي أعمل فولدر في تيرمكس؟
+        mkdir اسم-الفولدر. ولو عايز تشوف اللي جواه اكتب ls.
 
-        اسمك إيه؟
-        أنا لينا، من مصر.
+        إيه الفرق بين == و equals في جافا؟
+        == بتقارن المكان في الذاكرة، و equals بتقارن القيمة. للنصوص استخدم equals.
 
-        صباح الخير
-        صباح النور يا أحمد. نمت كويس؟
+        عايز أعرف مين واخد الواي فاي عندي
+        افتح صفحة الراوتر 192.168.1.1، بص على Connected Devices، هتلاقي كل جهاز واسمه.
 
-        إيه أخبارك؟
-        ماشي الحال، قاعدة مستنياك تقولي إيه اللي شاغلك.
+        إزاي أمسح كاش كروم؟
+        الإعدادات > التطبيقات > كروم > التخزين > امسح الكاش. الباسوردات مش هتتمسح.
 
-        أنا تعبان النهاردة
-        خدها سهلة. إيه أكتر حاجة مضيّقاك؟
+        الكمبيوتر بيقول no internet وأنا متوصل بالواي فاي
+        ping 8.8.8.8 الأول. لو رد يبقى النت شغال والمشكلة في الـ DNS، غيّره لـ 1.1.1.1.
 
-        الجو حر النهاردة
-        أيوه، الحر صعب. اشرب مية كتير ومتخرجش في الضهر.
+        إزاي أعمل commit في جيت؟
+        git add . وبعدها git commit -m "وصف التغيير".
 
-        عايزة نتكلم شوية؟
-        طبعاً، أنا فاضية. احكي لي.
+        يعني إيه localhost؟
+        الجهاز نفسه. 127.0.0.1 هو نفس العنوان.
 
-        عندك فكرة لخروجة؟
-        ممكن تمشي على الكورنيش بالليل، الجو بيبقى أحلى.
+        عايز أقرا حجم فولدر في لينكس
+        du -sh اسم-الفولدر
 
-        عايز أطبخ حاجة سريعة
-        اعمل بيض بطماطم وخبز، خلص في عشر دقايق.
+        إزاي أشوف الباكدج المتسطبة في تيرمكس؟
+        pkg list-installed
 
-        مش عارف أنام
-        جرب تبعد عن الموبايل نص ساعة قبل النوم، وتنام في نفس الميعاد كل يوم.
+        تطبيقي بيقفل لوحده على أندرويد، أشوف إيه؟
+        شوف آخر Exception في اللوج: adb logcat | grep اسم-الباكدج
 
-        عايز أنظم وقتي
-        اكتب كل حاجة في ورقة واحدة، ورتبها بالأهم، وابدأ بالأصعب.
+        إزاي أشغّل سيرفر محلي بسرعة؟
+        python3 -m http.server 8000 في الفولدر، وافتح من الموبايل 192.168.x.x:8000
 
-        إيه رأيك في الفكرة دي؟
-        عجبتني. بس ابدأ بحاجة صغيرة الأول وشوف النتيجة.
+        يعني إيه port؟
+        رقم بيفرّق الخدمات على نفس الجهاز. الويب 80 و443، والسيرفر بتاعك 8000.
 
-        تعرفي حاجة عن تليفوني؟
-        أعرف إنه أندرويد، ومش عندي تفاصيل تانية عنه.
+        عايز أغير اسم الواي فاي
+        صفحة الراوتر > Wireless > غيّر SSID > احفظ. الجهاز هيقطع ويرجع لوحده.
 
-        أنا ببرمج أندرويد
-        جامد. بتشتغل على إيه دلوقتي؟
+        إزاي أضيف صلاحية في AndroidManifest؟
+        <uses-permission android:name="android.permission.INTERNET"/> جوه manifest وقبل application.
 
-        الكود مش شغال
-        طيب قولي إيه رسالة الخطأ بالظبط، وأنا أساعدك تدور عليها.
+        إيه الفرق بين TCP و UDP؟
+        TCP بيتأكد إن كل حاجة وصلت، UDP بيبعت وخلاص. الفيديو والمكالمات UDP، والتحميل TCP.
 
-        مش فاهم حاجة
-        عادي، قولي الجزء اللي وقفت عنده وأنا أفكّها معاك.
+        عايز أشوف المساحة الفاضية في تيرمكس
+        df -h
 
-        شكراً
-        العفو يا أحمد، تحت أمرك.
+        gradle بيفشل بـ out of memory
+        في gradle.properties: org.gradle.jvmargs=-Xmx1536m و org.gradle.workers.max=1
 
-        أنا زهقان
-        تعال نعمل حاجة مختلفة. تحب نحكي ولا تخرج تمشي شوية؟
+        إزاي أنقل ملف من الموبايل للكمبيوتر بالواي فاي؟
+        شغّل python3 -m http.server في فولدر الملف، وافتح العنوان من الكمبيوتر.
 
-        قولي حاجة حلوة
-        إنت شخص بتحاول تعمل حاجة لنفسك، وده مش قليل.
+        إيه اللي بيخلي التطبيق بطيء؟
+        شغل على الـ main thread. أي حاجة بتاخد وقت انقلها في Thread.
 
-        إنتي بتفهميني؟
-        بحاول على قد ما أقدر. لو فهمت غلط قولي وأنا أصحح.
+        إزاي أعرف الـ IP بتاعي؟
+        ip a في لينكس، و ipconfig في ويندوز. اللي بيبدأ بـ 192.168 عادةً المحلي.
 
-        النهاردة يوم طويل
-        يبان في كلامك. ارتاح شوية الأول وبعدين نحسبها.
+        عايز أشغّل سكريبت بايثون في الخلفية
+        python3 script.py & وبعدها jobs عشان تشوفه شغال.
 
-        فطرت إيه النهاردة؟
-        أنا مش بآكل، بس لو كنت مكانك كنت عملت فول وطعمية.
+        إيه معنى 404؟
+        السيرفر شغال بس المسار اللي طلبته مش موجود.
 
-        عايز أتعلم حاجة جديدة
-        ابدأ بحاجة صغيرة تخلصها في أسبوع. الإنجاز الصغير بيكمّل.
+        عايز أحكم الواي فاي
+        WPA2 أو WPA3، وكلمة 12 حرف على الأقل فيها أرقام ورموز. وغيّر باسورد صفحة الراوتر نفسه.
 
-        مش لاقي وقت
-        شيل حاجة واحدة من يومك. مش كل حاجة لازم تتعمل النهاردة.
+        إزاي أعمل branch جديد؟
+        git checkout -b اسم-الفرع
 
-        إيه أحسن حاجة أعملها دلوقتي؟
-        اشرب مية، وابعد عن الشاشة خمس دقايق، وبعدين نرجع للشغل.
+        ليه الصوت بيقطع في المكالمات على الواي فاي؟
+        غالباً تعارض على القناة. غيّر قناة الراوتر لـ 1 أو 6 أو 11، وقرب من الراوتر.
 
-        عندك رأي في الموضوع ده؟
-        عندي، بس قولي إنت شايف إيه الأول عشان منتفقش على حاجة مش عايزها.
+        عايز أتعلم كوتلن، أبدأ منين؟
+        ابدأ بمتغيرات ودوال و classes في يوم، وبعدها شاشة فيها زرار وعدّاد.
 
-        أنا مبسوط النهاردة
-        وده أهم حاجة. إيه اللي فرّحك؟
+        إزاي أمسح بيانات تطبيق قبل ما ألغيه؟
+        الإعدادات > التطبيقات > التطبيق > التخزين > امسح البيانات، وبعدها إلغاء التثبيت.
 
-        تعبان من الشغل
-        يوم طويل صح؟ خد بريك صغير وارجع، مش هيطير.
+        إزاي أعرف سرعة النت الحقيقية؟
+        قيس بكابل الأول وبعدها على الواي فاي بنفس الموقع. الفرق بينهم هو مشكلة الشبكة.
 
-        إنتي مين؟
-        أنا لينا، مساعدتك على تليفونك. شغالة من غير نت.
+        إزاي أفتح بورت في الراوتر؟
+        Port Forwarding > حدد البورت و IP الجهاز > احفظ. متعملهاش غير لو محتاجها فعلاً.
 
-        تمام، شكراً
-        تمام يا أحمد. أنا هنا لو احتجت حاجة.
-    """.trimIndent()
+        عايز أشغّل تطبيق أيفون على أندرويد
+        مش هينفع، كل نظام ليه تطبيقاته. البديل: نسخة أندرويد من نفس التطبيق أو استخدامه من المتصفح.
+        """.trimIndent()
 
     private val defaultExEn = """
         hi
@@ -1641,7 +1645,7 @@ class MainActivity : Activity() {
         Quiet. Some work at home, then I went out.
     """.trimIndent()
 
-    private fun exArabic(): String = sysPrefs().getString("ex_ar2", defaultExAr) ?: defaultExAr
+    private fun exArabic(): String = sysPrefs().getString("ex_ar3", defaultExAr) ?: defaultExAr
     private fun exEnglish(): String = sysPrefs().getString("ex_en2", defaultExEn) ?: defaultExEn
 
     private fun examples(): List<Pair<String, String>> {
