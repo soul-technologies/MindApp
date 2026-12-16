@@ -85,6 +85,7 @@ class MainActivity : Activity() {
         paintSpeakBtn()
         renderChat()
         refreshConversations()
+        if (voice.modelsPresent()) Thread { voice.prepare() }.start()
         if (modelFile.exists()) loadModel() else askForModel()
     }
 
@@ -695,11 +696,12 @@ class MainActivity : Activity() {
     private fun renderChat() {
         chat.removeAllViews()
         ctlOf.clear()
-        for (m in current.msgs) addBubble(m.text, m.role == "user")
+        for ((i, m) in current.msgs.withIndex()) addBubble(m.text, m.role == "user", i)
     }
 
-    private fun addBubble(text: String, fromUser: Boolean): TextView {
+    private fun addBubble(text: String, fromUser: Boolean, msgIndex: Int = -1): TextView {
         val tv = TextView(this)
+        if (msgIndex >= 0) tv.setOnLongClickListener { askDelete(msgIndex); true }
         tv.text = text
         tv.setTextColor(ink)
         tv.textSize = 15f
@@ -825,11 +827,33 @@ class MainActivity : Activity() {
 
     private fun paintCtl(ctl: TextView) {
         val speaking = ctl === speakingCtl
-        when {
-            speaking -> { ctl.text = "قف"; ctl.visibility = View.VISIBLE; ctl.setTextColor(accent) }
-            autoSpeak -> { ctl.visibility = View.GONE }
-            else -> { ctl.text = "\uD83D\uDD0A اسمع"; ctl.visibility = View.VISIBLE; ctl.setTextColor(dim) }
+        if (speaking) {
+            ctl.text = "قف"
+            ctl.setTextColor(accent)
+        } else {
+            ctl.text = "\uD83D\uDD0A اسمع"
+            ctl.setTextColor(dim)
         }
+        ctl.visibility = View.VISIBLE
+    }
+
+    /** Long-press on a bubble: remove the message from the conversation and from what the model sees. */
+    private fun askDelete(index: Int) {
+        if (index < 0 || index >= current.msgs.size) return
+        if (generating) { speedLabel.text = "استنى الرد يخلص"; return }
+        AlertDialog.Builder(this)
+            .setTitle("تحذف الرسالة؟")
+            .setMessage("هتتشال من المحادثة، ومش هتبقى في اللي الموديل شايفه بعد كده.")
+            .setPositiveButton("احذف") { _, _ ->
+                if (index in current.msgs.indices) {
+                    current.msgs.removeAt(index)
+                    store.save(current)
+                    renderChat()
+                    refreshConversations()
+                }
+            }
+            .setNegativeButton("لأ", null)
+            .show()
     }
 
     private fun speak(text: String, ctl: TextView? = null) {
@@ -961,12 +985,13 @@ class MainActivity : Activity() {
 
         var prompt = buildPrompt()
         val budget = nCtx - maxNew - 32
-        while (current.msgs.size > 2) {
-            val n = Engine.nativeCount(prompt)
-            if (n < 0 || n <= budget) break
+        var promptTokens = Engine.nativeCount(prompt)
+        while (current.msgs.size > 2 && promptTokens > budget) {
             current.msgs.removeAt(0)
             prompt = buildPrompt()
+            promptTokens = Engine.nativeCount(prompt)
         }
+        if (promptTokens > 0) speedLabel.text = "بجهز الرد… $promptTokens توكن"
 
         Thread {
             val t0 = System.currentTimeMillis()
@@ -980,6 +1005,7 @@ class MainActivity : Activity() {
                 return@Thread
             }
             val ppMs = System.currentTimeMillis() - t0
+            runOnUiThread { if (generating) speedLabel.text = "بكتب…" }
 
             val bytes = ByteArrayOutputStream()
             var count = 0
@@ -999,7 +1025,7 @@ class MainActivity : Activity() {
                 if (full.contains("<|im_end|>") || full.contains("<|endoftext|>")) break
                 val shown = clean(full)
                 val now = System.currentTimeMillis()
-                if (now - lastUiAt > 70) {
+                if (now - lastUiAt > 140) {
                     lastUiAt = now
                     val elapsed = (now - t0 - ppMs).coerceAtLeast(1)
                     val tps = count * 1000.0 / elapsed
