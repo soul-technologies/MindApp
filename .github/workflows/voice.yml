@@ -97,7 +97,9 @@ jobs:
             {
               echo "## front-end test failure"
               echo '```'
-              tail -c 12000 /tmp/tests.log
+              grep -nE "^e: |^error:|What went wrong|Could not (find|resolve|GET)|Execution failed|AssertionError|differs from|FAILED|Unresolved" /tmp/tests.log | head -40
+              echo '--- tail ---'
+              tail -c 6000 /tmp/tests.log
               find app/build/test-results -name "*.xml" -exec cat {} \; 2>/dev/null | head -c 20000
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
