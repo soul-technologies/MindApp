@@ -13,6 +13,8 @@ object Engine {
     external fun nativeNext(temp: Float, topK: Int, topP: Float, penalty: Float): ByteArray?
     external fun nativeFree()
     external fun nativeInfo(): String
+    external fun nativeEspeakInit(dataDir: String): Boolean
+    external fun nativeIpa(text: String): String
     external fun nativeSampler(
         temp: Float, topK: Int, topP: Float, minP: Float,
         penaltyLastN: Int, repeat: Float, freq: Float, present: Float,
