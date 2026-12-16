@@ -90,7 +90,7 @@ jobs:
           ok=0
           for i in 1 2 3; do
             if gradle :app:testReleaseUnitTest --no-daemon --stacktrace 2>&1 | tee /tmp/tests.log; then ok=1; break; fi
-            grep -q "429" /tmp/tests.log || break
+            grep -qE "429|Could not find|Could not resolve|Could not GET" /tmp/tests.log || break
             echo "maven rate limit, retry $i"; sleep 30
           done
           if [ "$ok" != "1" ]; then
@@ -112,7 +112,7 @@ jobs:
           set -o pipefail
           for i in 1 2 3; do
             if gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log; then exit 0; fi
-            grep -q "429" /tmp/build.log && { echo "maven rate limit, retry $i"; sleep 30; continue; }
+            grep -qE "429|Could not find|Could not resolve|Could not GET" /tmp/build.log && { echo "maven rate limit, retry $i"; sleep 30; continue; }
             break
           done
           {
