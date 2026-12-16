@@ -33,8 +33,24 @@ jobs:
             -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 \
             -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF -DUSE_ASYNC=OFF \
-            -DBUILD_SHARED_LIBS=ON > /tmp/and.log 2>&1
-          cmake --build build-android -j4 >> /tmp/and.log 2>&1 || { tail -60 /tmp/and.log; exit 1; }
+            -DBUILD_SHARED_LIBS=ON > /tmp/and.log 2>&1 || true
+          {
+            echo "### cmake configure"
+            echo '```'
+            tail -25 /tmp/and.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if ! cmake --build build-android -j4 >> /tmp/and.log 2>&1; then
+            {
+              echo "### android build failed"
+              echo '```'
+              grep -nE "error:|Error|No such|not found|undefined reference" /tmp/and.log | head -40
+              echo '--- tail ---'
+              tail -40 /tmp/and.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           find build-android -name "libespeak-ng.so" -exec ls -l {} \;
           SO=$(find build-android -name "libespeak-ng.so" | head -1)
           file "$SO"
