@@ -8,6 +8,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract.Document
+import android.os.Environment
 import android.os.PowerManager
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +30,7 @@ class Tools(private val act: Activity) {
         const val WRITE_FILE = "write_file"
         const val RUN_SHELL = "run_shell"
         const val ALL = "all"
+        const val DIR_NAME = "SoulMind"
 
         val LABELS = mapOf(
             OPEN_APP to "يفتح تطبيق",
@@ -158,21 +160,52 @@ class Tools(private val act: Activity) {
         prefs.edit().putString("tree", uri.toString()).apply()
     }
 
-    /** The chosen folder's real name, or «مفيش» when nothing is chosen. Never a label. */
-    fun treeName(): String {
-        val r = rootUri() ?: return "مفيش"
+    fun clearTree() { prefs.edit().remove("tree").apply() }
+
+    /** /storage/emulated/0/SoulMind — created on first run, browsable from any file manager. */
+    fun defaultDir(): File = File(Environment.getExternalStorageDirectory(), DIR_NAME)
+    fun defaultPath(): String = defaultDir().absolutePath
+
+    /** Makes sure the default folder exists and can be written. Returns false when the OS blocks it. */
+    fun ensureDefault(): Boolean = try {
+        val d = defaultDir()
+        if (!d.isDirectory) d.mkdirs()
+        d.isDirectory && d.canWrite()
+    } catch (e: Exception) { false }
+
+    /** True when file tools work straight on the SoulMind folder instead of a picked SAF folder. */
+    fun directMode(): Boolean = rootUri() == null
+
+    fun directUsable(): Boolean = try {
+        val d = defaultDir()
+        (d.isDirectory || d.mkdirs()) && d.canWrite() && d.canRead()
+    } catch (e: Exception) { false }
+
+    /** The full path shown in settings: the picked folder's path, or the default SoulMind path. */
+    fun allowedPath(): String {
+        val r = rootUri() ?: return defaultPath()
         return try {
             val docId = DocumentsContract.getTreeDocumentId(r)
-            val shown = displayName(r, docId)
-            if (!shown.isNullOrBlank()) return shown
-            val tail = docId.substringAfterLast(':', "")
-            when {
-                tail.isNotBlank() -> tail
-                docId.isNotBlank() -> "ذاكرة الجهاز كلها"
-                else -> "مفيش"
+            val vol = docId.substringBefore(':', "")
+            val tail = docId.substringAfter(':', "")
+            val base = when {
+                vol == "primary" -> Environment.getExternalStorageDirectory().absolutePath
+                vol.isNotEmpty() -> "/storage/$vol"
+                else -> ""
             }
-        } catch (e: Exception) { "مفيش" }
+            when {
+                base.isEmpty() -> docId
+                tail.isBlank() -> base
+                else -> "$base/$tail"
+            }
+        } catch (e: Exception) { defaultPath() }
     }
+
+    private fun directFile(rel: String): File? = try {
+        val base = defaultDir().canonicalFile
+        val f = File(base, rel.trim('/')).canonicalFile
+        if (f.path == base.path || f.path.startsWith(base.path + File.separator)) f else null
+    } catch (e: Exception) { null }
 
     private fun displayName(tree: Uri, docId: String): String? {
         return try {
@@ -221,7 +254,14 @@ class Tools(private val act: Activity) {
     }
 
     private fun readFile(path: String): String {
-        if (rootUri() == null) return "مفيش فولدر متختار. اختار فولدر من الإعدادات الأول."
+        if (rootUri() == null) {
+            if (!directUsable()) return "مش قادر أوصل للفولدر ${defaultPath()}. اختار فولدر من الإعدادات."
+            val f = directFile(path) ?: return "مسار غلط"
+            if (!f.isFile) return "الملف مش موجود: $path"
+            val text = try { f.readText() } catch (e: Exception) { return "مش قادر أقرا الملف: ${e.message}" }
+            val lines = text.lines()
+            return if (lines.size > 200) lines.take(200).joinToString("\n") + "\n… (${lines.size - 200} سطر كمان)" else text
+        }
         val id = findDoc(path) ?: return "الملف مش موجود: $path"
         val u = docUri(id) ?: return "مش قادر أوصل للملف"
         val text = act.contentResolver.openInputStream(u)?.bufferedReader()?.use { it.readText() } ?: return "مش قادر أقرا الملف"
@@ -230,6 +270,15 @@ class Tools(private val act: Activity) {
     }
 
     private fun writeFile(path: String, content: String): String {
+        if (rootUri() == null) {
+            if (!directUsable()) return "مش قادر أوصل للفولدر ${defaultPath()}. اختار فولدر من الإعدادات."
+            val f = directFile(path) ?: return "مسار غلط"
+            return try {
+                f.parentFile?.mkdirs()
+                f.writeText(content)
+                "كتبت ${f.name} (${content.length} حرف)"
+            } catch (e: Exception) { "مش قادر أكتب الملف: ${e.message}" }
+        }
         val r = rootUri() ?: return "مفيش فولدر متختار. اختار فولدر من الإعدادات الأول."
         val clean = path.trim('/')
         val name = clean.substringAfterLast('/')
