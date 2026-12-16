@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.text.TextUtils
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -57,6 +58,7 @@ class MainActivity : Activity() {
     private lateinit var convList: LinearLayout
     private lateinit var search: EditText
     private lateinit var voice: Voice
+    private lateinit var systemVoice: SystemVoice
     private lateinit var speakBtn: TextView
     private var autoSpeak = false
     private var voiceBusy = false
@@ -81,6 +83,7 @@ class MainActivity : Activity() {
         Engine.nativeInit()
         store = Store(filesDir)
         voice = Voice(filesDir)
+        systemVoice = SystemVoice(this, filesDir)
         tools = Tools(this)
         autoSpeak = getSharedPreferences("voice", MODE_PRIVATE).getBoolean("auto", false)
         val existing = store.all()
@@ -89,6 +92,8 @@ class MainActivity : Activity() {
         paintSpeakBtn()
         renderChat()
         refreshConversations()
+        tools.normalizeTree()
+        if (voiceEngine() == "system") Thread { systemVoice.prepare() }.start()
         if (voice.modelsPresent()) Thread { voice.prepare() }.start()
         firstRunStorage()
         probeSystemTts()
@@ -143,8 +148,12 @@ class MainActivity : Activity() {
         val t = TextView(this)
         t.text = "SoulMind"
         t.setTextColor(ink)
-        t.textSize = 17f
+        t.textSize = 16f
         t.setTypeface(null, Typeface.BOLD)
+        t.isSingleLine = true
+        t.maxLines = 1
+        t.ellipsize = TextUtils.TruncateAt.END
+        t.setPadding(0, 0, dp(2), 0)
         titles.addView(t)
         modelLabel = TextView(this)
         modelLabel.text = "مفيش موديل"
@@ -176,7 +185,7 @@ class MainActivity : Activity() {
         speakBtn.textSize = 12f
         speakBtn.setPadding(dp(8), dp(4), dp(8), dp(4))
         speakBtn.setOnClickListener {
-            if (!voice.modelsPresent()) { voiceDialog(); return@setOnClickListener }
+            if (voiceEngine() != "system" && !voice.modelsPresent()) { voiceDialog(); return@setOnClickListener }
             autoSpeak = !autoSpeak
             getSharedPreferences("voice", MODE_PRIVATE).edit().putBoolean("auto", autoSpeak).apply()
             if (!autoSpeak) voice.stop()
@@ -608,6 +617,64 @@ class MainActivity : Activity() {
         col.addView(sectionLabel("الأدوات"))
         col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
         col.addView(infoRow("الصوت", "Supertonic 3 · speaker id ${Voice.SID} · ${voice.lastRate} هرتز"))
+        val engRow = LinearLayout(this)
+        engRow.orientation = LinearLayout.HORIZONTAL
+        engRow.gravity = Gravity.CENTER_VERTICAL
+        engRow.setPadding(dp(4), dp(6), dp(4), dp(6))
+        val engLabel = TextView(this)
+        engLabel.text = "الصوت المصري من أندرويد"
+        engLabel.setTextColor(ink)
+        engLabel.textSize = 13f
+        engRow.addView(engLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val engSwitch = Switch(this)
+        engSwitch.isChecked = voiceEngine() == "system"
+        engSwitch.setOnCheckedChangeListener { _, on ->
+            voicePrefs().edit().putString("engine", if (on) "system" else "supertonic").apply()
+            voice.stop()
+            systemVoice.stop()
+            if (on) Thread { systemVoice.prepare(); runOnUiThread { rebuildDrawer() } }.start()
+        }
+        engRow.addView(engSwitch)
+        col.addView(engRow)
+        col.addView(noteLine("مفتوح = التطبيق بيتكلم بصوت تليفونك المصري، وهو أوضح وأسرع ومش بينزّل حاجة. مقفول = صوت Supertonic اللي نزّلته، بيشتغل على أي تليفون."))
+        val sysState = when {
+            voiceEngine() != "system" -> "مقفول"
+            systemVoice.ready -> "شغال · ${systemVoice.voiceTag} · ${systemVoice.rate} هرتز"
+            systemVoice.failed != null -> "مش شغال (${systemVoice.failed}) — بيرجع لـ Supertonic"
+            else -> "بيسأل المحرك…"
+        }
+        col.addView(infoRow("حالة صوت النظام", sysState))
+
+        val sampleState = TextView(this)
+        sampleState.text = ""
+        sampleState.setTextColor(dim)
+        sampleState.textSize = 11f
+        sampleState.setPadding(dp(4), dp(2), dp(4), dp(6))
+        val sampleBtn = TextView(this)
+        sampleBtn.text = "اسمع عينة"
+        sampleBtn.setTextColor(accent)
+        sampleBtn.textSize = 13f
+        sampleBtn.setPadding(dp(4), dp(6), dp(4), dp(4))
+        sampleBtn.setOnClickListener {
+            val line = "إزيك يا أحمد، أنا سول مايند. النهاردة الجو حلو، تحب نعمل إيه؟"
+            sampleState.text = "بيتكلم…"
+            Thread {
+                val useSystem = voiceEngine() == "system" && systemVoice.prepare()
+                try {
+                    if (useSystem) systemVoice.speak(line) else voice.speak(line)
+                } catch (e: Throwable) {
+                    runOnUiThread { sampleState.text = "مش قادر يتكلم: ${e.message}" }
+                    return@Thread
+                }
+                val which = if (useSystem)
+                    "النظام · ${systemVoice.voiceTag} · ${systemVoice.rate} هرتز"
+                else
+                    "Supertonic · speaker ${Voice.SID} · ${voice.lastRate} هرتز"
+                runOnUiThread { sampleState.text = "اللي اتكلم: $which" }
+            }.start()
+        }
+        col.addView(sampleBtn)
+        col.addView(sampleState)
         col.addView(infoRow("صوت النظام", ttsProbe))
         col.addView(noteLine("السطر اللي فوق قراءة بس: بيقول لنا إذا كان في تليفونك صوت مصري من نظام أندرويد نفسه ولا لأ. التطبيق مش بيتكلم بيه."))
         val pick = TextView(this)
@@ -838,7 +905,7 @@ class MainActivity : Activity() {
 
     private fun paintSpeakBtn() {
         if (!::speakBtn.isInitialized) return
-        if (!voice.modelsPresent()) {
+        if (voiceEngine() != "system" && !voice.modelsPresent()) {
             speakBtn.text = "الصوت مش منزّل"
             speakBtn.setTextColor(dim)
             return
@@ -959,16 +1026,22 @@ class MainActivity : Activity() {
             .show()
     }
 
+    private fun voicePrefs() = getSharedPreferences("voice", MODE_PRIVATE)
+
+    /** "system" = the phone's own engine (Egyptian voice when it exists), "supertonic" = the model. */
+    private fun voiceEngine(): String = voicePrefs().getString("engine", "system") ?: "system"
+
     private fun speak(text: String, ctl: TextView? = null) {
         val t = text.trim()
         if (t.isEmpty() || voiceBusy) return
-        if (!voice.modelsPresent()) { voiceDialog(); return }
+        val useSystem = voiceEngine() == "system"
+        if (!useSystem && !voice.modelsPresent()) { voiceDialog(); return }
         voiceBusy = true
         speakingCtl = ctl
         if (ctl != null) paintCtl(ctl)
         speedLabel.text = "بتكلم…"
         Thread {
-            voice.speak(t)
+            if (useSystem && systemVoice.prepare()) systemVoice.speak(t) else voice.speak(t)
             runOnUiThread {
                 voiceBusy = false
                 speakingCtl = null
@@ -1071,7 +1144,7 @@ class MainActivity : Activity() {
             Thread {
                 val made = tools.ensureDefault()
                 runOnUiThread {
-                    speedLabel.text = if (made) "الفولدر جاهز: ${tools.defaultPath()}" else "مش قادر أعمل الفولدر — اختار فولدر من الإعدادات"
+                    speedLabel.text = if (made) "الفولدر جاهز: ${tools.allowedPath()}" else "مش قادر أعمل الفولدر — اختار فولدر من الإعدادات"
                     rebuildDrawer()
                 }
             }.start()
@@ -1278,7 +1351,7 @@ class MainActivity : Activity() {
                 val call = tools.parse(answer)
                 if (call != null && tools.enabled(call.name)) {
                     offerTool(call)
-                } else if (autoSpeak && answer.isNotBlank() && voice.modelsPresent()) {
+                } else if (autoSpeak && answer.isNotBlank() && (voiceEngine() == "system" || voice.modelsPresent())) {
                     speak(answer, bubble?.let { ctlOf[it] })
                 }
             }
