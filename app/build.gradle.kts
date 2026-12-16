@@ -53,7 +53,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // sherpa-onnx and onnxruntime-android both ship an ONNX Runtime library; keep one.
+            pickFirsts += listOf("**/libonnxruntime.so", "**/libonnxruntime4j_jni.so", "**/libc++_shared.so")
+        }
+    }
     androidResources { noCompress += "onnx" }
 }
 
