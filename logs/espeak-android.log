@@ -1,0 +1,123 @@
+# espeak android build log
+```
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+Call Stack (most recent call first):
+  /usr/local/share/cmake-4.5/Modules/Platform/Android-Clang.cmake:23 (include)
+  /usr/local/share/cmake-4.5/Modules/Platform/Android-Clang-C.cmake:1 (include)
+  /usr/local/share/cmake-4.5/Modules/CMakeCInformation.cmake:48 (include)
+  /tmp/arz/build-android/CMakeFiles/CMakeScratch/TryCompile-sid95B/CMakeLists.txt:6 (project)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+-- Looking for sys/endian.h - found
+-- Looking for iswblank
+CMake Warning (deprecated) at /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android.toolchain.cmake:35 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+Call Stack (most recent call first):
+  /tmp/arz/build-android/CMakeFiles/4.5.1/CMakeSystem.cmake:8 (include)
+  /tmp/arz/build-android/CMakeFiles/CMakeScratch/TryCompile-irOKmQ/CMakeLists.txt:6 (project)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+CMake Warning (deprecated) at /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android-legacy.toolchain.cmake:35 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+Call Stack (most recent call first):
+  /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/android.toolchain.cmake:55 (include)
+  /tmp/arz/build-android/CMakeFiles/4.5.1/CMakeSystem.cmake:8 (include)
+  /tmp/arz/build-android/CMakeFiles/CMakeScratch/TryCompile-irOKmQ/CMakeLists.txt:6 (project)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+CMake Warning (deprecated) at /usr/local/lib/android/sdk/ndk/27.2.12479018/build/cmake/flags.cmake:18 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+Call Stack (most recent call first):
+  /usr/local/share/cmake-4.5/Modules/Platform/Android-Clang.cmake:23 (include)
+  /usr/local/share/cmake-4.5/Modules/Platform/Android-Clang-C.cmake:1 (include)
+  /usr/local/share/cmake-4.5/Modules/CMakeCInformation.cmake:48 (include)
+  /tmp/arz/build-android/CMakeFiles/CMakeScratch/TryCompile-irOKmQ/CMakeLists.txt:6 (project)
+This warning is for project developers.  Use -Wno-author or -Wno-deprecated
+to suppress it.
+
+-- Looking for iswblank - found
+-- Not building intonations as the build is a cross compile.
+-- Call CMake with the location of the native build of espeak-ng
+--   e.g. -DNativeBuild=~/src/build-native
+-- to build the intonations.
+-- Configuration:
+--   shared: ON
+--   mbrola: OFF (MBROLA_BIN-NOTFOUND)
+--   libsonic: OFF (SONIC_LIB-NOTFOUND SONIC_INC-NOTFOUND)
+--   libpcaudio: OFF (PCAUDIO_LIB-NOTFOUND PCAUDIO_INC-NOTFOUND)
+--   klatt: ON
+--   speech-player: ON
+--   async: OFF
+-- Configuring done (0.5s)
+-- Generating done (0.0s)
+-- Build files have been written to: /tmp/arz/build-android
+[  2%] Building CXX object src/speechPlayer/CMakeFiles/speechPlayer.dir/src/frame.cpp.o
+[  6%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/case.c.o
+[  6%] Building CXX object src/speechPlayer/CMakeFiles/speechPlayer.dir/src/speechPlayer.cpp.o
+[  9%] Building CXX object src/speechPlayer/CMakeFiles/speechPlayer.dir/src/speechWaveGenerator.cpp.o
+[ 11%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/categories.c.o
+[ 13%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/ctype.c.o
+[ 15%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/proplist.c.o
+[ 18%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/scripts.c.o
+[ 20%] Building C object src/ucd-tools/CMakeFiles/ucd.dir/src/tostring.c.o
+[ 22%] Linking C static library libucd.a
+[ 22%] Built target ucd
+[ 25%] Linking CXX static library libspeechPlayer.a
+[ 25%] Built target speechPlayer
+[ 27%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/common.c.o
+[ 29%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/mnemonics.c.o
+[ 34%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/error.c.o
+[ 34%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/ieee80.c.o
+[ 36%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/compiledata.c.o
+[ 38%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/compiledict.c.o
+[ 40%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/dictionary.c.o
+[ 43%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/encoding.c.o
+[ 45%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/intonation.c.o
+[ 47%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/langopts.c.o
+[ 50%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/numbers.c.o
+[ 52%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/phoneme.c.o
+[ 54%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/phonemelist.c.o
+[ 56%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/readclause.c.o
+[ 59%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/setlengths.c.o
+[ 61%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/soundicon.c.o
+[ 63%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/spect.c.o
+[ 65%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/ssml.c.o
+[ 68%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/synthdata.c.o
+[ 70%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/synthesize.c.o
+[ 72%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/tr_languages.c.o
+[ 75%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/translate.c.o
+[ 77%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/translateword.c.o
+[ 79%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/voices.c.o
+[ 81%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/wavegen.c.o
+[ 84%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/speech.c.o
+[ 86%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/espeak_api.c.o
+[ 88%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/klatt.c.o
+[ 90%] Building C object src/libespeak-ng/CMakeFiles/espeak-ng.dir/sPlayer.c.o
+[ 93%] Linking CXX shared library libespeak-ng.so
+[ 93%] Built target espeak-ng
+[ 95%] Building C object src/CMakeFiles/espeak-ng-bin.dir/espeak-ng.c.o
+[ 97%] Linking C executable espeak-ng
+[ 97%] Built target espeak-ng-bin
+[100%] Link espeak-ng to compat names
+[100%] Built target speak-ng
+```
