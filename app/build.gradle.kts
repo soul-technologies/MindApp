@@ -12,8 +12,8 @@ android {
         applicationId = "com.soultechnologies.soulmind"
         minSdk = 29
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.8.2"
+        versionCode = 16
+        versionName = "0.8.3"
         ndk { abiFilters += listOf("arm64-v8a") }
         externalNativeBuild {
             cmake {
