@@ -33,16 +33,16 @@ jobs:
       - name: voice models
         run: |
           set -e
-          mkdir -p /tmp/voicemodels app/src/main/assets
-          curl -sSL -o /tmp/voicemodels/voice.onnx https://huggingface.co/oddadmix/tiny-voca-neural-levantine-code-switching/resolve/main/onnx/model.onnx
-          curl -sSL -o /tmp/catt.zip https://github.com/abjadai/catt/releases/download/v2/ed_model_onnx.zip
-          unzip -q -o /tmp/catt.zip -d /tmp/catt
-          cp "$(find /tmp/catt -name encoder.onnx | head -1)" /tmp/voicemodels/catt_enc.onnx
-          cp "$(find /tmp/catt -name decoder.onnx | head -1)" /tmp/voicemodels/catt_dec.onnx
-          python3 make_lex.py
-          mv app/src/main/assets/en_lex.txt /tmp/voicemodels/en_lex.txt
-          rmdir app/src/main/assets || true
+          mkdir -p /tmp/voicemodels app/libs
+          curl -sSL -o /tmp/st.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2
+          tar -xjf /tmp/st.tar.bz2 -C /tmp
+          D=/tmp/sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+          cp "$D/tts.json" "$D/unicode_indexer.bin" "$D/voice.bin" /tmp/voicemodels/
+          cp "$D/duration_predictor.int8.onnx" "$D/text_encoder.int8.onnx" "$D/vector_estimator.int8.onnx" "$D/vocoder.int8.onnx" /tmp/voicemodels/
+          curl -sSL -o app/libs/sherpa-onnx-2.0.4.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
           ls -l /tmp/voicemodels
+          ls -l app/libs
+          du -sh /tmp/voicemodels
       - name: sdk
         run: |
           set -x
@@ -67,7 +67,7 @@ jobs:
           ls -l "SoulMind-$VER.apk"
           sha256sum "SoulMind-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/voicemodels/voice.onnx /tmp/voicemodels/catt_enc.onnx /tmp/voicemodels/catt_dec.onnx /tmp/voicemodels/en_lex.txt --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك. الصوت مش جوه التطبيق — بينزّل من هنا أول مرة."
+          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك. الصوت الجديد (Supertonic 3، صوت F2) مش جوه التطبيق — بينزّل من هنا أول مرة، حوالي ١٣٩ م.ب."
       - name: keep sources
         run: |
           git config user.name "mind-bot"
