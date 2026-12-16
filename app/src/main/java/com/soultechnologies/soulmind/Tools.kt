@@ -162,6 +162,18 @@ class Tools(private val act: Activity) {
 
     fun clearTree() { prefs.edit().remove("tree").apply() }
 
+    /**
+     * A pick of the whole storage root is not a folder choice: it leaves the path as
+     * /storage/emulated/0 and hides the SoulMind folder. Treat it as "nothing chosen".
+     */
+    fun normalizeTree() {
+        val r = rootUri() ?: return
+        try {
+            val docId = DocumentsContract.getTreeDocumentId(r)
+            if (docId.substringAfter(':', "").isBlank()) clearTree()
+        } catch (e: Exception) { clearTree() }
+    }
+
     /** /storage/emulated/0/SoulMind — created on first run, browsable from any file manager. */
     fun defaultDir(): File = File(Environment.getExternalStorageDirectory(), DIR_NAME)
     fun defaultPath(): String = defaultDir().absolutePath
