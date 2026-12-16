@@ -21,6 +21,8 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
@@ -59,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var search: EditText
     private lateinit var voice: Voice
     private lateinit var systemVoice: SystemVoice
+    private lateinit var secrets: Secrets
     private lateinit var speakBtn: TextView
     private var autoSpeak = false
     private var voiceBusy = false
@@ -84,6 +87,7 @@ class MainActivity : Activity() {
         store = Store(filesDir)
         voice = Voice(filesDir)
         systemVoice = SystemVoice(this, filesDir)
+        secrets = Secrets(this)
         tools = Tools(this)
         autoSpeak = getSharedPreferences("voice", MODE_PRIVATE).getBoolean("auto", false)
         val existing = store.all()
@@ -614,33 +618,52 @@ class MainActivity : Activity() {
         mem.setPadding(dp(4), dp(4), dp(4), dp(16))
         col.addView(mem)
 
+        col.addView(sectionLabel("توصيل خدمات"))
+        col.addView(noteLine("المفاتيح بتتخزن مشفّرة جوه التليفون، ومش بتظهر تاني بعد ما تحفظها."))
+        connRow(col, "github", "GitHub", "توكن شخصي (يبدأ بـ ghp_)")
+        connRow(col, "gemini", "Google AI Studio", "مفتاح Gemini API")
+
         col.addView(sectionLabel("الأدوات"))
         col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
         col.addView(infoRow("الصوت", "Supertonic 3 · speaker id ${Voice.SID} · ${voice.lastRate} هرتز"))
-        val engRow = LinearLayout(this)
-        engRow.orientation = LinearLayout.HORIZONTAL
-        engRow.gravity = Gravity.CENTER_VERTICAL
-        engRow.setPadding(dp(4), dp(6), dp(4), dp(6))
-        val engLabel = TextView(this)
-        engLabel.text = "الصوت المصري من أندرويد"
-        engLabel.setTextColor(ink)
-        engLabel.textSize = 13f
-        engRow.addView(engLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val engSwitch = Switch(this)
-        engSwitch.isChecked = voiceEngine() == "system"
-        engSwitch.setOnCheckedChangeListener { _, on ->
-            voicePrefs().edit().putString("engine", if (on) "system" else "supertonic").apply()
-            voice.stop()
-            systemVoice.stop()
-            if (on) Thread { systemVoice.prepare(); runOnUiThread { rebuildDrawer() } }.start()
+        val group = RadioGroup(this)
+        group.orientation = RadioGroup.VERTICAL
+        group.setPadding(dp(4), dp(2), dp(4), dp(2))
+        val engineKeys = listOf("system", "supertonic", "kemetone")
+        val engineNames = listOf(
+            "صوت تليفونك المصري",
+            "Supertonic 3",
+            "KemeTone (لسه مش متاح)"
+        )
+        val engineStates = listOf(
+            if (systemVoice.ready) "متاح · ${systemVoice.voiceTag}" else if (systemVoice.failed != null) "مش شغال" else "بيتفحص",
+            if (voice.modelsPresent()) "متاح" else "محتاج تنزيل",
+            "هينزل في التحديث الجاي"
+        )
+        val currentEngine = voiceEngine()
+        for ((i, k) in engineKeys.withIndex()) {
+            val rb = RadioButton(this)
+            rb.text = engineNames[i] + "  ·  " + engineStates[i]
+            rb.setTextColor(if (k == "kemetone") dim else ink)
+            rb.textSize = 13f
+            rb.isEnabled = k != "kemetone"
+            rb.isChecked = k == currentEngine
+            rb.setPadding(dp(2), dp(6), dp(2), dp(6))
+            rb.setOnClickListener {
+                voicePrefs().edit().putString("engine", k).apply()
+                voice.stop()
+                systemVoice.stop()
+                if (k == "system") Thread { systemVoice.prepare(); runOnUiThread { rebuildDrawer() } }.start()
+                if (k == "supertonic" && !voice.modelsPresent()) voiceDialog()
+            }
+            group.addView(rb)
         }
-        engRow.addView(engSwitch)
-        col.addView(engRow)
-        col.addView(noteLine("مفتوح = التطبيق بيتكلم بصوت تليفونك المصري، وهو أوضح وأسرع ومش بينزّل حاجة. مقفول = صوت Supertonic اللي نزّلته، بيشتغل على أي تليفون."))
+        col.addView(group)
+        col.addView(noteLine("دوس على الصوت اللي تحبه وخلاص. صوت تليفونك أسرع ومش بينزّل حاجة، وSupertonic بيشتغل على أي تليفون."))
         val sysState = when {
-            voiceEngine() != "system" -> "مقفول"
+            voiceEngine() != "system" -> "مش مختار"
             systemVoice.ready -> "شغال · ${systemVoice.voiceTag} · ${systemVoice.rate} هرتز"
-            systemVoice.failed != null -> "مش شغال (${systemVoice.failed}) — بيرجع لـ Supertonic"
+            systemVoice.failed != null -> "مش شغال (${systemVoice.failed})"
             else -> "بيسأل المحرك…"
         }
         col.addView(infoRow("حالة صوت النظام", sysState))
@@ -1241,6 +1264,128 @@ class MainActivity : Activity() {
             speedLabel.text = "مشكلة في الإعدادات"
         }
     }
+
+    /**
+     * One connection row: what it is, whether it is connected, and a button that connects or
+     * disconnects. The key is typed into a field inside the app, saved encrypted, then checked
+     * against the service itself before the row says "متصل".
+     */
+    private fun connRow(col: LinearLayout, id: String, title: String, hint: String) {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.VERTICAL
+        row.setPadding(dp(4), dp(8), dp(4), dp(8))
+
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val name = TextView(this)
+        name.setTextColor(ink)
+        name.textSize = 13f
+        head.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val btn = TextView(this)
+        btn.setTextColor(accent)
+        btn.textSize = 12f
+        head.addView(btn)
+        row.addView(head)
+
+        val state = TextView(this)
+        state.setTextColor(dim)
+        state.textSize = 11f
+        state.setPadding(0, dp(2), 0, 0)
+        row.addView(state)
+
+        fun paint() {
+            val label = getSharedPreferences("conn", MODE_PRIVATE).getString(id + "_label", null)
+            if (secrets.has(id)) {
+                name.text = title
+                state.text = "متصل · " + (label ?: secrets.mask(secrets.get(id)))
+                btn.text = "فصل"
+            } else {
+                name.text = title
+                state.text = "مش متصل"
+                btn.text = "اتصال"
+            }
+        }
+        paint()
+
+        btn.setOnClickListener {
+            if (secrets.has(id)) {
+                AlertDialog.Builder(this)
+                    .setMessage("تفصل $title؟ المفتاح هيتشال من التليفون.")
+                    .setPositiveButton("افصل") { _, _ ->
+                        secrets.remove(id)
+                        getSharedPreferences("conn", MODE_PRIVATE).edit().remove(id + "_label").apply()
+                        paint()
+                    }
+                    .setNegativeButton("لأ", null)
+                    .show()
+            } else {
+                val field = EditText(this)
+                field.hint = hint
+                field.setTextColor(ink)
+                field.textSize = 13f
+                field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                field.setPadding(dp(12), dp(8), dp(12), dp(8))
+                AlertDialog.Builder(this)
+                    .setTitle(title)
+                    .setMessage("الصق المفتاح هنا. بيتخزن مشفّر جوه التليفون، ومش بيتبعت لأي حد غير الخدمة نفسها.")
+                    .setView(field)
+                    .setPositiveButton("اتصال") { _, _ ->
+                        val v = field.text.toString().trim()
+                        if (v.isEmpty()) return@setPositiveButton
+                        secrets.put(id, v)
+                        state.text = "بنتأكد…"
+                        Thread {
+                            val label = verify(id, v)
+                            runOnUiThread {
+                                if (label != null) {
+                                    getSharedPreferences("conn", MODE_PRIVATE).edit().putString(id + "_label", label).apply()
+                                } else {
+                                    secrets.remove(id)
+                                }
+                                paint()
+                                if (label == null) speedLabel.text = "المفتاح مش شغال"
+                            }
+                        }.start()
+                    }
+                    .setNegativeButton("إلغاء", null)
+                    .show()
+            }
+        }
+        col.addView(row)
+    }
+
+    /** Asks the service itself whether the key works. Returns a label to show, or null. */
+    private fun verify(id: String, key: String): String? = try {
+        when (id) {
+            "github" -> {
+                val c = java.net.URL("https://api.github.com/user").openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "GET"
+                c.setRequestProperty("Authorization", "Bearer " + key)
+                c.setRequestProperty("Accept", "application/vnd.github+json")
+                c.connectTimeout = 15000
+                c.readTimeout = 15000
+                val code = c.responseCode
+                val body = (if (code in 200..299) c.inputStream else c.errorStream)
+                    ?.bufferedReader()?.use { it.readText() } ?: ""
+                c.disconnect()
+                if (code !in 200..299) null
+                else Regex("\"login\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1)
+            }
+            "gemini" -> {
+                val c = java.net.URL("https://generativelanguage.googleapis.com/v1beta/models?key=" + key)
+                    .openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "GET"
+                c.connectTimeout = 15000
+                c.readTimeout = 15000
+                val code = c.responseCode
+                try { (if (code in 200..299) c.inputStream else c.errorStream)?.close() } catch (e: Exception) { }
+                c.disconnect()
+                if (code in 200..299) "مفتاح شغال" else null
+            }
+            else -> null
+        }
+    } catch (e: Throwable) { null }
 
     /** Rebuilds the drawer in place, keeping its position and width. */
     private fun rebuildDrawer() {
