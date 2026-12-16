@@ -34,7 +34,8 @@ class Voice(private val dir: File) {
             "vocoder.int8.onnx"
         )
         private const val GAP_MS = 120
-        private const val GAIN = 1.8f
+        /** No boost: the model already peaks near 0.5, and the sample he approved had none. */
+        private const val GAIN = 1.0f
         private val ENDS = charArrayOf('.', '!', '?', '\u061F', '\u2026', '\n', '\u06D4')
     }
 
@@ -42,6 +43,9 @@ class Voice(private val dir: File) {
     @Volatile private var loading = false
     @Volatile private var stopFlag = false
     @Volatile var ready = false
+        private set
+    /** The rate the engine actually reported last time it spoke, for the settings screen. */
+    @Volatile var lastRate: Int = RATE
         private set
     @Volatile var failed: String? = null
         private set
@@ -201,6 +205,7 @@ class Voice(private val dir: File) {
         stopFlag = false
         val engine = tts ?: return
         val rate = try { engine.sampleRate() } catch (e: Throwable) { RATE }
+        lastRate = rate
 
         val queue = java.util.concurrent.LinkedBlockingQueue<FloatArray>(8)
         val done = java.util.concurrent.atomic.AtomicBoolean(false)
