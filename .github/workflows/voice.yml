@@ -122,14 +122,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
+          set -o pipefail
+          set -x
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
           TAG="v$VER"
+          echo "publishing $TAG"
           cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"
           ls -l "SoulMind-$VER.apk"
           sha256sum "SoulMind-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك. الصوت الجديد (Supertonic 3، صوت F2) مش جوه التطبيق — بينزّل من هنا أول مرة، حوالي ١٣٩ م.ب."
+          if ! gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك." 2>&1 | tee /tmp/pub.log; then
+            {
+              echo "## publish failed"
+              echo '```'
+              tail -c 4000 /tmp/pub.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
       - name: keep sources
         run: |
           git config user.name "mind-bot"
