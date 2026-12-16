@@ -68,9 +68,10 @@ class MainActivity : Activity() {
     private var lastUiAt = 0L
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
-    private val nCtx = 3072
-    private val nThreads = 4
-    private val maxNew = 300
+    private val tuning by lazy { Tuning(getSharedPreferences("tune", MODE_PRIVATE)) }
+    private val nCtx get() = tuning.ctx
+    private val maxNew get() = tuning.maxNew
+    private val nThreads get() = tuning.threads
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -496,8 +497,6 @@ class MainActivity : Activity() {
 
         col.addView(sectionLabel("الموديل"))
         col.addView(infoRow("الملف", modelFile.name))
-        col.addView(infoRow("حجم السياق", "$nCtx توكن"))
-        col.addView(infoRow("الأنوية", "$nThreads"))
         col.addView(noteLine("السياق ده أكبر ذاكرة للمحادثة على تليفون ٤ جيجا. أكبر منه يهنج، وأصغر منه تنسى أسرع."))
         col.addView(noteLine("٤ أنوية للقراءة، و٣ للكتابة عشان الشاشة تفضل سريعة وإنت بتكتب. لو التطبيق سخن، قلّل الرقم ده."))
 
@@ -521,6 +520,77 @@ class MainActivity : Activity() {
         col.addView(memField)
         col.addView(usage)
         col.addView(infoRow("الملف", memoryFile.absolutePath))
+
+        col.addView(sectionLabel("التحكم في الرد"))
+        val tuneNote = TextView(this)
+        tuneNote.text = "الأرقام دي هي اللي بتحدد شكل الرد. كل واحد جنبه شرحه. لو خبّصت، دوس رجّع الافتراضي."
+        tuneNote.setTextColor(dim)
+        tuneNote.textSize = 12f
+        tuneNote.setPadding(dp(4), dp(2), dp(4), dp(10))
+        col.addView(tuneNote)
+        for (k in tuning.knobs) {
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(4), dp(4), dp(4), dp(2))
+            val name = TextView(this)
+            name.text = k.label
+            name.setTextColor(ink)
+            name.textSize = 13f
+            row.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val field = EditText(this)
+            val cur = tuning.get(k)
+            field.setText(if (k.whole) cur.toInt().toString() else String.format(Locale.US, "%.2f", cur))
+            field.setTextColor(ink)
+            field.textSize = 13f
+            field.inputType = InputType.TYPE_CLASS_NUMBER or
+                (if (k.whole) 0 else InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            field.background = round(Color.parseColor("#17171A"), 10)
+            field.setPadding(dp(10), dp(6), dp(10), dp(6))
+            field.width = dp(78)
+            field.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val raw = s?.toString()?.replace(',', '.') ?: return
+                    val v = raw.toFloatOrNull() ?: return
+                    tuning.set(k, v)
+                    if (k.key == "ctx" || k.key == "threads") {
+                        // these two only take effect on the next model load
+                        modelLabel.text = "هيتطبق بعد إعادة تحميل الموديل"
+                    } else {
+                        applySampler()
+                    }
+                }
+            })
+            row.addView(field)
+            col.addView(row)
+            val note = TextView(this)
+            note.text = k.note
+            note.setTextColor(dim)
+            note.textSize = 11f
+            note.setPadding(dp(4), 0, dp(4), dp(8))
+            col.addView(note)
+        }
+        val tuneReset = TextView(this)
+        tuneReset.text = "رجّع الافتراضي"
+        tuneReset.setTextColor(accent)
+        tuneReset.textSize = 13f
+        tuneReset.setPadding(dp(4), dp(6), dp(4), dp(12))
+        tuneReset.setOnClickListener {
+            tuning.reset()
+            applySampler()
+            rebuildDrawer()
+        }
+        col.addView(tuneReset)
+
+        val reload = TextView(this)
+        reload.text = "إعادة تحميل الموديل (لازم بعد تغيير حجم السياق أو الأنوية)"
+        reload.setTextColor(accent)
+        reload.textSize = 12f
+        reload.setPadding(dp(4), 0, dp(4), dp(12))
+        reload.setOnClickListener { loadModel() }
+        col.addView(reload)
 
         col.addView(sectionLabel("الذاكرة"))
         val mem = TextView(this)
@@ -953,6 +1023,7 @@ class MainActivity : Activity() {
             val err = Engine.nativeLoad(modelFile.absolutePath, nCtx, nThreads)
             runOnUiThread {
                 if (err == null) {
+                    applySampler()
                     modelReady = true
                     setDot(true)
                     modelLabel.text = "جاهز · ${nThreads} أنوية"
@@ -961,6 +1032,33 @@ class MainActivity : Activity() {
                 }
             }
         }.start()
+    }
+
+    /** Pushes every sampling knob into the native side; safe to call while a model is loaded. */
+    private fun applySampler() {
+        try {
+            Engine.nativeSampler(
+                tuning.temp, tuning.topK, tuning.topP, tuning.minP,
+                tuning.penaltyLastN, tuning.repeat, tuning.freq, tuning.present,
+                tuning.dryMult, tuning.dryBase, tuning.dryAllowed, tuning.dryLastN
+            )
+        } catch (e: Throwable) {
+            speedLabel.text = "مشكلة في الإعدادات"
+        }
+    }
+
+    /** Rebuilds the drawer in place, keeping its position and width. */
+    private fun rebuildDrawer() {
+        val parent = drawer.parent as? FrameLayout ?: return
+        val shift = drawer.translationX
+        val idx = parent.indexOfChild(drawer)
+        parent.removeView(drawer)
+        drawer = buildDrawer()
+        val dlp = FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT)
+        dlp.gravity = Gravity.LEFT
+        drawer.layoutParams = dlp
+        parent.addView(drawer, idx)
+        drawer.translationX = shift
     }
 
     private fun setDot(ready: Boolean) {
