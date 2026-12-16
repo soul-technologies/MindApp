@@ -21,6 +21,7 @@ static uint32_t g_n_ctx = 2048;
 static int32_t g_n_threads = 4;
 static std::mt19937 g_rng(1234567u);
 static std::vector<llama_token> g_recent;   // tokens fed and generated in this run, for the repeat penalty
+static llama_sampler * g_smpl = nullptr;
 static std::vector<llama_token> g_tokens;   // exactly the tokens this context holds, in order, so a new turn can reuse the cache
 
 static void build_context() {
@@ -39,6 +40,26 @@ static void build_context() {
     }
 }
 
+// The sampler chain, built once per loaded model. Penalties and DRY both look back over a
+// wide window, so the model sees the replies it already gave in this conversation, not just
+// the tokens of the answer it is writing now. That is what stops it repeating a sentence.
+static void build_sampler() {
+    if (g_smpl != nullptr) { llama_sampler_free(g_smpl); g_smpl = nullptr; }
+    if (g_vocab == nullptr || g_model == nullptr) return;
+    llama_sampler_chain_params sp = llama_sampler_chain_default_params();
+    sp.no_perf = true;
+    g_smpl = llama_sampler_chain_init(sp);
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_penalties(1024, 1.1f, 0.1f, 0.0f));
+    static const char * breakers[] = { "\n", "\"", "\n\n", ". ", ", ", "!", "?", ":", ";" };
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_dry(
+        g_vocab, llama_model_n_ctx_train(g_model), 0.8f, 1.75f, 2, 1024,
+        breakers, sizeof(breakers) / sizeof(breakers[0])));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_k(20));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_top_p(0.8f, 1));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_temp(0.7f));
+    llama_sampler_chain_add(g_smpl, llama_sampler_init_dist(1234567u));
+}
+
 static int sample_id(const float * logits, int n_vocab, float temp, int top_k, float top_p, float penalty) {
     if (temp <= 0.0f) {
         int best = 0;
@@ -46,7 +67,10 @@ static int sample_id(const float * logits, int n_vocab, float temp, int top_k, f
         return best;
     }
     if (penalty > 1.0f && !g_recent.empty()) {
-        int from = (int) g_recent.size() - 64;
+        // Look back far enough to cover the previous answer, not just this one. A word the
+        // model used repeatedly there is penalised once per occurrence, so copying a whole
+        // reply verbatim costs more than reusing a single ordinary word.
+        int from = (int) g_recent.size() - 256;
         if (from < 0) from = 0;
         for (int i = from; i < (int) g_recent.size(); ++i) {
             int t = (int) g_recent[i];
@@ -123,6 +147,7 @@ Java_com_soultechnologies_soulmind_Engine_nativeLoad(JNIEnv * env, jobject, jstr
     }
     g_vocab = llama_model_get_vocab(g_model);
     build_context();
+    build_sampler();
     if (g_ctx == nullptr) {
         llama_model_free(g_model);
         g_model = nullptr;
@@ -205,6 +230,10 @@ Java_com_soultechnologies_soulmind_Engine_nativePrompt(JNIEnv * env, jobject, js
         }
     }
     g_tokens.insert(g_tokens.end(), toks.begin() + start_from, toks.end());
+    if (g_smpl != nullptr) {
+        llama_sampler_reset(g_smpl);
+        for (size_t i = 0; i < toks.size(); ++i) llama_sampler_accept(g_smpl, toks[i]);
+    }
     return (jint) toks.size();
 }
 
@@ -225,11 +254,9 @@ Java_com_soultechnologies_soulmind_Engine_nativeCount(JNIEnv * env, jobject, jst
 JNIEXPORT jbyteArray JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jfloat temp, jint top_k, jfloat top_p, jfloat penalty) {
     if (g_ctx == nullptr) return nullptr;
-    const int n_vocab = llama_vocab_n_tokens(g_vocab);
-    float * logits = llama_get_logits_ith(g_ctx, -1);
-    if (logits == nullptr) return nullptr;
-
-    int id = sample_id(logits, n_vocab, temp, top_k, top_p, penalty);
+    if (g_smpl == nullptr) return nullptr;
+    int id = llama_sampler_sample(g_smpl, g_ctx, -1);
+    if (id < 0) return nullptr;
     if (llama_vocab_is_eog(g_vocab, id)) return nullptr;
 
     char buf[512];
@@ -262,6 +289,7 @@ Java_com_soultechnologies_soulmind_Engine_nativeNext(JNIEnv * env, jobject, jflo
 
 JNIEXPORT void JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeFree(JNIEnv *, jobject) {
+    if (g_smpl != nullptr) { llama_sampler_free(g_smpl); g_smpl = nullptr; }
     if (g_ctx != nullptr) { llama_free(g_ctx); g_ctx = nullptr; }
     if (g_model != nullptr) { llama_model_free(g_model); g_model = nullptr; }
     g_vocab = nullptr;
