@@ -9,6 +9,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: fetch the arz fork
         run: |
           set -e
@@ -64,10 +67,18 @@ jobs:
             done
             exit 1
           fi
-          find build-android -name "libespeak-ng.so" -exec ls -l {} \;
+          find build-android -name "libespeak-ng.*" -exec ls -l {} \;
           SO=$(find build-android -name "libespeak-ng.so" | head -1)
-          file "$SO"
-          nm -D "$SO" 2>/dev/null | grep -E "espeak_(Initialize|SetVoiceByName|TextToPhonemes)" || true
+          if [ -n "$SO" ]; then
+            file "$SO"
+            nm -D "$SO" 2>/dev/null | grep -E "espeak_(Initialize|SetVoiceByName|TextToPhonemes)" || true
+          fi
+          AR=$(find build-android -name "libespeak-ng.a" | head -1)
+          if [ -n "$AR" ]; then
+            ls -l "$AR"
+            nm "$AR" 2>/dev/null | grep -E " T espeak_(Initialize|SetVoiceByName|TextToPhonemes)" | head -5 || true
+          fi
+          echo "so=[$SO] a=[$AR]" >> "$GITHUB_STEP_SUMMARY"
       - name: commit the failing log so it can be read
         if: always()
         run: |
@@ -89,11 +100,13 @@ jobs:
             /tmp/host.log
           if-no-files-found: warn
       - name: keep the so and the data as artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: espeak-arz-android
           path: |
             /tmp/arz/build-android/**/libespeak-ng.so
+            /tmp/arz/build-android/**/libespeak-ng.a
             /tmp/arz/build/espeak-ng-data/arz_dict
             /tmp/arz/build/espeak-ng-data/phondata
             /tmp/arz/build/espeak-ng-data/phonindex
