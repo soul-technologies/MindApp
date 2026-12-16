@@ -55,6 +55,17 @@ jobs:
           SO=$(find build-android -name "libespeak-ng.so" | head -1)
           file "$SO"
           nm -D "$SO" 2>/dev/null | grep -E "espeak_(Initialize|SetVoiceByName|TextToPhonemes)" || true
+      - name: commit the failing log so it can be read
+        if: always()
+        run: |
+          set -e
+          mkdir -p logs
+          { echo "# espeak android build log"; echo '```'; tail -120 /tmp/and.log 2>/dev/null || echo "no log"; echo '```'; } > logs/espeak-android.log
+          git config user.name "mind-bot"
+          git config user.email "mind-bot@users.noreply.github.com"
+          git add -f logs/espeak-android.log
+          git commit -m "espeak android build log" || true
+          git push origin HEAD:main || true
       - name: keep the logs whatever happens
         if: always()
         uses: actions/upload-artifact@v4
