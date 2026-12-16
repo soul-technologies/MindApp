@@ -52,9 +52,11 @@ class VocaTest {
                 val run = runsJson.getJSONObject(r)
                 val kind = run.getString("kind")
                 val text = run.getString("text")
+                // The reference records one shown entry per run, English runs included,
+                // so the index advances for both kinds and only Arabic runs use it.
+                val got = if (ipaAt < ipa.length()) ipa.getString(ipaAt) else ""
+                ipaAt++
                 if (kind == "ar") {
-                    val got = if (ipaAt < ipa.length()) ipa.getString(ipaAt) else ""
-                    ipaAt++
                     runs.add(Voca.Run(kind, text, ipa = got))
                 } else {
                     val words = if (enAt < en.length()) phones(en.getJSONArray(enAt)) else emptyList()
