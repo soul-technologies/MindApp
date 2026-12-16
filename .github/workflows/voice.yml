@@ -48,7 +48,11 @@ jobs:
           set -x
           SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          for i in 1 2 3 4; do
+            "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1" && exit 0
+            echo "sdkmanager failed, retry $i"; sleep 30
+          done
+          exit 1
       - name: espeak-ng with the Cairene arz voice
         run: |
           set -e
