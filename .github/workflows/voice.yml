@@ -106,9 +106,17 @@ jobs:
       - name: assemble
         run: |
           for i in 1 2 3; do
-            if gradle :app:assembleRelease --no-daemon --stacktrace; then exit 0; fi
-            sleep 30
+            if gradle :app:assembleRelease --no-daemon --stacktrace 2>&1 | tee /tmp/build.log; then exit 0; fi
+            grep -q "429" /tmp/build.log && { echo "maven rate limit, retry $i"; sleep 30; continue; }
+            break
           done
+          {
+            echo "## assemble failed"
+            echo '```'
+            grep -nE "^e: |error:|FAILURE|What went wrong|Could not|Execution failed" /tmp/build.log | head -60
+            tail -c 8000 /tmp/build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: publish
         env:
