@@ -49,6 +49,22 @@ jobs:
           SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" --install "platforms;android-34" "build-tools;34.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+      - name: espeak-ng with the Cairene arz voice
+        run: |
+          set -e
+          curl -sSL -o /tmp/arz.tar.gz https://huggingface.co/oddadmix/tiny-voca-neural-egyptian-code-switching/resolve/main/espeak-ng-arz.tar.gz
+          mkdir -p /tmp/arz && tar xzf /tmp/arz.tar.gz -C /tmp/arz
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          cd /tmp/arz
+          cmake -B build-android -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 \
+            -DUSE_LIBPCAUDIO=OFF -DUSE_LIBSONIC=OFF -DUSE_MBROLA=OFF -DUSE_ASYNC=OFF \
+            -DBUILD_SHARED_LIBS=ON > /tmp/arz-cm.log 2>&1
+          cmake --build build-android -j4 >> /tmp/arz-cm.log 2>&1
+          mkdir -p "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a"
+          cp build-android/src/libespeak-ng/libespeak-ng.so "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
+          ls -l "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/"
       - name: gradle
         run: |
           curl -sSL -o /tmp/g.zip https://services.gradle.org/distributions/gradle-8.7-bin.zip
