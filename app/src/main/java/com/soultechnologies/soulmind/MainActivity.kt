@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.speech.tts.TextToSpeech
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -90,6 +91,7 @@ class MainActivity : Activity() {
         refreshConversations()
         if (voice.modelsPresent()) Thread { voice.prepare() }.start()
         firstRunStorage()
+        probeSystemTts()
         if (modelFile.exists()) loadModel() else askForModel()
     }
 
@@ -606,6 +608,8 @@ class MainActivity : Activity() {
         col.addView(sectionLabel("الأدوات"))
         col.addView(infoRow("الفولدر المسموح", tools.allowedPath()))
         col.addView(infoRow("الصوت", "Supertonic 3 · speaker id ${Voice.SID} · ${voice.lastRate} هرتز"))
+        col.addView(infoRow("صوت النظام", ttsProbe))
+        col.addView(noteLine("السطر اللي فوق قراءة بس: بيقول لنا إذا كان في تليفونك صوت مصري من نظام أندرويد نفسه ولا لأ. التطبيق مش بيتكلم بيه."))
         val pick = TextView(this)
         pick.text = "اختار فولدر"
         pick.setTextColor(accent)
@@ -975,6 +979,58 @@ class MainActivity : Activity() {
     }
 
     // ---------------- model ----------------
+
+    // ---------------- system TTS read-out ----------------
+    // A diagnostic only: the app speaks with Supertonic, never with this. It answers one question
+    // that can only be answered on the phone itself: is there an Egyptian Arabic voice on the
+    // device, and does it need the network?
+
+    @Volatile private var ttsProbe: String = "بسأل صوت النظام…"
+
+    private fun probeSystemTts() {
+        Thread {
+            val holder = arrayOfNulls<TextToSpeech>(1)
+            val out = StringBuilder()
+            try {
+                holder[0] = TextToSpeech(applicationContext) { status ->
+                    try {
+                        val e = holder[0]
+                        if (status != TextToSpeech.SUCCESS || e == null) {
+                            ttsProbe = "صوت النظام: مش متاح على الجهاز"
+                            return@TextToSpeech
+                        }
+                        val r = e.setLanguage(java.util.Locale("ar", "EG"))
+                        val verdict = when (r) {
+                            TextToSpeech.LANG_AVAILABLE -> "متاح"
+                            TextToSpeech.LANG_MISSING_DATA -> "ناقص بيانات"
+                            TextToSpeech.LANG_NOT_SUPPORTED -> "مش مدعوم"
+                            else -> "حالة $r"
+                        }
+                        out.append("مصري ar-EG: ").append(verdict)
+                        val ar = try { e.voices?.filter { it.locale.language == "ar" } ?: emptyList() } catch (x: Throwable) { emptyList() }
+                        if (ar.isEmpty()) {
+                            out.append(" · مفيش أي صوت عربي على الجهاز")
+                        } else {
+                            out.append(" · عربي متاح: ")
+                            out.append(ar.take(6).joinToString("، ") { v ->
+                                v.locale.toLanguageTag() + " (" + v.name + (if (v.isNetworkConnectionRequired) " · نت" else " · محلي") + ")"
+                            })
+                            if (ar.size > 6) out.append(" و${ar.size - 6} كمان")
+                        }
+                        android.util.Log.i("SoulMindTTS", "ar-EG setLanguage=$r voices=" +
+                            ar.joinToString("; ") { "${it.locale.toLanguageTag()}|${it.name}|net=${it.isNetworkConnectionRequired}" })
+                        ttsProbe = out.toString()
+                    } catch (x: Throwable) {
+                        ttsProbe = "صوت النظام: مش قادر أسأله"
+                    } finally {
+                        try { holder[0]?.shutdown() } catch (x: Throwable) { }
+                    }
+                }
+            } catch (x: Throwable) {
+                ttsProbe = "صوت النظام: مش قادر أسأله"
+            }
+        }.start()
+    }
 
     /**
      * One-time storage setup: the SoulMind folder in shared storage is where the file tools read and
