@@ -33,16 +33,16 @@ object Postprocess {
     /** Longest keys first, so "aɪ" wins over "a". */
     private val STRAY_KEYS = STRAY.keys.sortedByDescending { it.length }
 
-    private val GEMINATE = Regex("([^$Vː])ː")
-    private val TRIPLE = Regex("([^$Vː])\\1\\1+")
-    private val PROCLITIC_HIATUS = Regex("^([wblf]i|wu)(?=[$V])")
-    private val GLIDE = Regex("(?<=[^$Vːj])iː?(?=[$V])")
-    private val DOUBLE_VOWEL = Regex("([$V])ː?\\1ː?")
+    private val GEMINATE = Regex("([^${V}ː])ː")
+    private val TRIPLE = Regex("([^${V}ː])\\1\\1+")
+    private val PROCLITIC_HIATUS = Regex("^([wblf]i|wu)(?=[${V}])")
+    private val GLIDE = Regex("(?<=[^${V}ːj])iː?(?=[${V}])")
+    private val DOUBLE_VOWEL = Regex("([${V}])ː?\\1ː?")
     private val BACK_PAIR = Regex("(?:ɑː?aː?|aː?ɑː?)")
-    private val LONG = Regex("([$V])ː")
-    private val INITIAL_VOWEL = Regex("^(?=[$V])")
+    private val LONG = Regex("([${V}])ː")
+    private val INITIAL_VOWEL = Regex("^(?=[${V}])")
     private val PROCLITIC_GLOTTAL = Regex("^((?:li|wi|wu|bi|fi|ha|ʕa|ka)ʔ)ʔ")
-    private val SYL_VOWEL = Regex("[$V]ː?")
+    private val SYL_VOWEL = Regex("[${V}]ː?")
 
     /** Step 1 on a whole espeak line, which may contain spaces. */
     fun stripMarkup(ph: String): String {
