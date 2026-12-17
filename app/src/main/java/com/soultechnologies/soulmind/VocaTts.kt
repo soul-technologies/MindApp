@@ -27,6 +27,8 @@ class VocaTts(private val dir: File) {
         const val RATE = 24000
         /** Speaker 1 in the model is the female voice he approved. */
         const val VOICE = 1L
+        /** The exact size the publisher ships. A file that is not this size is not the model. */
+        const val EXPECTED = 27_285_164L
         private const val GAP_MS = 90
     }
 
@@ -40,62 +42,88 @@ class VocaTts(private val dir: File) {
     private var session: OrtSession? = null
 
     fun modelFile(): File = File(dir, MODEL)
-    fun modelsPresent(): Boolean = modelFile().exists()
+
+    /** Present means present in full: a truncated file is treated as absent, never loaded. */
+    fun modelsPresent(): Boolean {
+        val f = modelFile()
+        return f.exists() && f.length() == EXPECTED
+    }
 
     /**
-     * Downloads the model once into the app's folder. Returns null on success or a short reason.
-     * A half-written file never replaces a good one: it lands as .part and is renamed at the end.
+     * Downloads the model once, and only accepts it when the size is exactly right.
+     *
+     * A cut connection is the normal case on a phone, not the exception: every attempt resumes
+     * from the bytes already on disk with a Range request, and the file is only moved into place
+     * when the byte count matches the publisher's size. Anything else is deleted, so a partial
+     * file can never be mistaken for a model and loaded.
      */
     fun download(url: String = URL, progress: (Int) -> Unit = {}): String? {
         val out = modelFile()
-        if (out.exists() && out.length() > 1_000_000) return null
+        if (modelsPresent()) return null
+        try { if (out.exists()) out.delete() } catch (e: Exception) { }
         val tmp = File(dir, MODEL + ".part")
-        var conn: java.net.HttpURLConnection? = null
-        return try {
-            dir.mkdirs()
-            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
-            conn.connectTimeout = 20000
-            conn.readTimeout = 60000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", "SoulMind/Android")
-            conn.connect()
-            if (conn.responseCode != 200) {
+        var lastError = ""
+        for (attempt in 1..3) {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                dir.mkdirs()
+                val have = if (tmp.exists()) tmp.length() else 0L
+                conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
+                conn.connectTimeout = 20000
+                conn.readTimeout = 45000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "SoulMind/Android")
+                if (have > 0) conn.setRequestProperty("Range", "bytes=" + have + "-")
+                conn.connect()
                 val code = conn.responseCode
-                conn.disconnect()
-                return "السيرفر رجّع $code على الموديل"
-            }
-            val total = conn.contentLength
-            var got = 0L
-            var lastPct = -1
-            conn.inputStream.use { ins ->
-                tmp.outputStream().use { fos ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = ins.read(buf)
-                        if (n <= 0) break
-                        fos.write(buf, 0, n)
-                        got += n
-                        if (total > 0) {
-                            val pct = (got * 100 / total).toInt()
-                            if (pct != lastPct) { lastPct = pct; progress(pct) }
+                if (code != 200 && code != 206) {
+                    conn.disconnect()
+                    lastError = "السيرفر رجّع $code"
+                    if (code in 400..499) break
+                    continue
+                }
+                // 200 means the server ignored the Range header: start from zero.
+                val base = if (code == 206) have else 0L
+                if (base == 0L) { try { tmp.delete() } catch (e: Exception) { } }
+                val total = if (conn.contentLengthLong > 0) base + conn.contentLengthLong else EXPECTED
+                var got = base
+                var lastPct = -1
+                conn.inputStream.use { ins ->
+                    java.io.FileOutputStream(tmp, base > 0).use { fos ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            fos.write(buf, 0, n)
+                            got += n
+                            if (total > 0) {
+                                val pct = (got * 100 / total).toInt()
+                                if (pct != lastPct) { lastPct = pct; progress(pct) }
+                            }
                         }
+                        fos.flush()
                     }
                 }
+                conn.disconnect()
+                if (got == EXPECTED) {
+                    if (!tmp.renameTo(out)) {
+                        tmp.copyTo(out, overwrite = true)
+                        tmp.delete()
+                    }
+                    return if (modelsPresent()) null else {
+                        try { out.delete() } catch (e: Exception) { }
+                        "الملف نزل بحجم غلط — جرّب تاني"
+                    }
+                }
+                lastError = "نزل $got من $EXPECTED بايت"
+            } catch (t: Throwable) {
+                lastError = t.message ?: t.javaClass.simpleName
+                try { conn?.disconnect() } catch (e: Exception) { }
             }
-            conn.disconnect()
-            if (!tmp.renameTo(out)) {
-                tmp.copyTo(out, overwrite = true)
-                tmp.delete()
-            }
-            if (out.length() < 1_000_000) {
-                out.delete()
-                "الملف نزل ناقص — جرّب تاني"
-            } else null
-        } catch (t: Throwable) {
-            try { tmp.delete() } catch (e: Exception) { }
-            try { conn?.disconnect() } catch (e: Exception) { }
-            "مش قادر أنزّل الموديل: " + (t.message ?: t.javaClass.simpleName)
+            // Keep the .part and try again from where it stopped.
         }
+        try { tmp.delete() } catch (e: Exception) { }
+        return "مش قادر أنزّل الموديل: $lastError"
     }
 
     /** Loads espeak and the ONNX session. Returns null on success or a short Arabic reason. */
