@@ -56,7 +56,15 @@ class Store(root: File) {
             arr.put(j)
         }
         o.put("msgs", arr)
-        File(dir, c.id + ".json").writeText(o.toString())
+        // Written aside and renamed into place: a half-written file must never replace the only
+        // copy of a conversation. A rename on the same filesystem is atomic.
+        val target = File(dir, c.id + ".json")
+        val tmp = File(dir, c.id + ".json.tmp")
+        tmp.writeText(o.toString())
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
     }
 
     fun delete(id: String) {
