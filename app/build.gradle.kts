@@ -62,7 +62,7 @@ android {
         jniLibs {
             useLegacyPackaging = true
             // sherpa-onnx and onnxruntime-android both ship an ONNX Runtime library; keep one.
-            pickFirsts += listOf("**/libonnxruntime.so", "**/libonnxruntime4j_jni.so", "**/libc++_shared.so")
+            pickFirsts += listOf("**/libc++_shared.so")
         }
     }
     androidResources { noCompress += "onnx" }
@@ -73,7 +73,8 @@ dependencies {
     // The AAR is fetched by the build workflow into app/libs; it is not committed.
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     // ONNX Runtime runs tiny-voca's own ONNX graph.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // No separate ONNX Runtime: tiny-voca runs on the runtime sherpa-onnx already ships, so the
+    // APK carries exactly one libonnxruntime.so and no two wrappers fight over a symbol version.
 
     // The front end is tested against the model's Python reference, in the build itself.
     testImplementation("junit:junit:4.13.2")
