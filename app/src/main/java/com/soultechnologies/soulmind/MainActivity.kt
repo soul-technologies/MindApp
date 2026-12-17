@@ -1365,17 +1365,23 @@ class MainActivity : Activity() {
         name.setTextColor(ink)
         name.textSize = 13f
         head.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        // The action sits on its own space at the end of the row, never glued to the service name.
         val btn = TextView(this)
         btn.setTextColor(accent)
         btn.textSize = 12f
-        head.addView(btn)
+        btn.setPadding(dp(12), dp(6), dp(12), dp(6))
+        head.addView(btn, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(16) })
         val btn2 = TextView(this)
         btn2.text = "فصل"
         btn2.setTextColor(dim)
         btn2.textSize = 12f
-        btn2.setPadding(dp(10), 0, 0, 0)
+        btn2.setPadding(dp(10), dp(6), dp(2), dp(6))
         btn2.visibility = View.GONE
-        head.addView(btn2)
+        head.addView(btn2, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { marginStart = dp(8) })
         row.addView(head)
 
         val state = TextView(this)
