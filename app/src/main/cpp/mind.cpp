@@ -374,7 +374,9 @@ Java_com_soultechnologies_soulmind_Engine_nativeEspeakInit(JNIEnv * env, jobject
         return JNI_FALSE;
     }
     const char * data = env->GetStringUTFChars(jdata, nullptr);
-    int rate = p_init(2 /* AUDIO_OUTPUT_SYNCHRONOUS */, 0, data, 0);
+    // DONT_EXIT (0x10) is not optional: without it, a missing data tree makes espeak-ng call
+    // exit(1) from inside the library, which kills the app and cannot be caught in Kotlin.
+    int rate = p_init(2 /* AUDIO_OUTPUT_SYNCHRONOUS */, 0, data, 0x10 /* espeakINITIALIZE_DONT_EXIT */);
     env->ReleaseStringUTFChars(jdata, data);
     if (rate <= 0) { LOGE("espeak: init failed"); return JNI_FALSE; }
     if (p_voice("arz") != 0) { LOGE("espeak: arz voice missing"); return JNI_FALSE; }
@@ -402,4 +404,145 @@ Java_com_soultechnologies_soulmind_Engine_nativeIpa(JNIEnv * env, jobject, jstri
     }
     env->ReleaseStringUTFChars(jtext, text);
     return env->NewStringUTF(out.c_str());
+}
+
+// ---------------- tiny-voca inference on the ONNX Runtime sherpa already ships ----------------
+// There is exactly one libonnxruntime.so in this APK: the one that arrives with sherpa-onnx. The
+// app's own tiny-voca path goes through that same runtime here, so nothing has to satisfy two
+// different versioned symbols at once. The C API is resolved at run time, so a missing or
+// mismatched runtime is an error string instead of a load failure.
+#include "ort/onnxruntime_c_api.h"
+
+namespace {
+const OrtApi * ort = nullptr;
+OrtEnv * ort_env = nullptr;
+OrtSession * ort_session = nullptr;
+OrtSessionOptions * ort_opts = nullptr;
+OrtMemoryInfo * ort_mem = nullptr;
+std::string ort_error;
+
+bool ort_start() {
+    if (ort != nullptr && ort_session != nullptr) return true;
+    void * h = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_GLOBAL);
+    if (h == nullptr) { ort_error = std::string("dlopen: ") + dlerror(); return false; }
+    auto get_base = (OrtGetApiBaseFn *) dlsym(h, "OrtGetApiBase");
+    if (get_base == nullptr) { ort_error = "OrtGetApiBase missing"; return false; }
+    const OrtApiBase * base = get_base();
+    ort = base->GetApi(ORT_API_VERSION);
+    if (ort == nullptr) { ort_error = "no API for version " + std::to_string(ORT_API_VERSION); return false; }
+    OrtStatus * st = ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "soulmind", &ort_env);
+    if (st != nullptr) { ort_error = ort->GetErrorMessage(st); ort->ReleaseStatus(st); return false; }
+    st = ort->CreateSessionOptions(&ort_opts);
+    if (st == nullptr) st = ort->SetIntraOpNumThreads(ort_opts, 4);
+    if (st != nullptr) { ort_error = ort->GetErrorMessage(st); ort->ReleaseStatus(st); return false; }
+    st = ort->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &ort_mem);
+    if (st != nullptr) { ort_error = ort->GetErrorMessage(st); ort->ReleaseStatus(st); return false; }
+    return true;
+}
+
+void ort_stop() {
+    if (ort == nullptr) return;
+    if (ort_session != nullptr) { ort->ReleaseSession(ort_session); ort_session = nullptr; }
+    if (ort_opts != nullptr) { ort->ReleaseSessionOptions(ort_opts); ort_opts = nullptr; }
+    if (ort_mem != nullptr) { ort->ReleaseMemoryInfo(ort_mem); ort_mem = nullptr; }
+}
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeVocaVersion(JNIEnv * env, jobject) {
+    void * h = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_GLOBAL);
+    if (h == nullptr) return env->NewStringUTF("");
+    auto get_base = (OrtGetApiBaseFn *) dlsym(h, "OrtGetApiBase");
+    if (get_base == nullptr) return env->NewStringUTF("");
+    const OrtApiBase * base = get_base();
+    return env->NewStringUTF(base->GetVersionString());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeVocaLoad(JNIEnv * env, jobject, jstring jpath) {
+    ort_error.clear();
+    ort_stop();
+    if (!ort_start()) return env->NewStringUTF(ort_error.c_str());
+    const char * path = env->GetStringUTFChars(jpath, nullptr);
+    OrtStatus * st = ort->CreateSession(ort_env, path, ort_opts, &ort_session);
+    env->ReleaseStringUTFChars(jpath, path);
+    if (st != nullptr) {
+        ort_error = ort->GetErrorMessage(st);
+        ort->ReleaseStatus(st);
+        ort_session = nullptr;
+        return env->NewStringUTF(ort_error.c_str());
+    }
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeVocaRun(
+        JNIEnv * env, jobject, jlongArray jtokens, jlongArray jstress, jlong jvoice, jfloat jspeed) {
+    if (ort == nullptr || ort_session == nullptr) return nullptr;
+    jsize n = env->GetArrayLength(jtokens);
+    jlong * tokens = env->GetLongArrayElements(jtokens, nullptr);
+    jlong * stress = env->GetLongArrayElements(jstress, nullptr);
+    jlong shape[2] = { 1, (jlong) n };
+    jlong one[1] = { 1 };
+    jlong voice = jvoice;
+    float speed = jspeed;
+    OrtValue * t_tok = nullptr; OrtValue * t_str = nullptr; OrtValue * t_voice = nullptr; OrtValue * t_speed = nullptr;
+    OrtValue * out = nullptr;
+    jfloatArray result = nullptr;
+    OrtStatus * st = ort->CreateTensorWithDataAsOrtValue(ort_mem, tokens, sizeof(jlong) * n, shape, 2,
+                                                         ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &t_tok);
+    if (st == nullptr) st = ort->CreateTensorWithDataAsOrtValue(ort_mem, stress, sizeof(jlong) * n, shape, 2,
+                                                                ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &t_str);
+    if (st == nullptr) st = ort->CreateTensorWithDataAsOrtValue(ort_mem, &voice, sizeof(jlong), one, 1,
+                                                                ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64, &t_voice);
+    if (st == nullptr) st = ort->CreateTensorWithDataAsOrtValue(ort_mem, &speed, sizeof(float), one, 1,
+                                                                ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &t_speed);
+    if (st == nullptr) {
+        const char * in_names[4] = { "tokens", "stress", "voice", "speed" };
+        const OrtValue * inputs[4] = { t_tok, t_str, t_voice, t_speed };
+        const char * out_names[1] = { "audio" };
+        st = ort->Run(ort_session, nullptr, in_names, inputs, 4, out_names, 1, &out);
+        if (st == nullptr) {
+            float * audio = nullptr;
+            st = ort->GetTensorMutableData(out, (void **) &audio);
+            if (st == nullptr) {
+                OrtTensorTypeAndShapeInfo * info = nullptr;
+                st = ort->GetTensorTypeAndShape(out, &info);
+                if (st == nullptr) {
+                    size_t dims = 0;
+                    ort->GetDimensionsCount(info, &dims);
+                    std::vector<int64_t> d(dims, 0);
+                    ort->GetDimensions(info, d.data(), dims);
+                    size_t total = 1;
+                    for (auto v : d) total *= (size_t) (v > 0 ? v : 1);
+                    ort->ReleaseTensorTypeAndShapeInfo(info);
+                    result = env->NewFloatArray((jsize) total);
+                    if (result != nullptr && audio != nullptr)
+                        env->SetFloatArrayRegion(result, 0, (jsize) total, audio);
+                }
+            }
+        }
+        if (st != nullptr) {
+            ort_error = ort->GetErrorMessage(st);
+            ort->ReleaseStatus(st);
+        }
+    }
+    if (t_tok) ort->ReleaseValue(t_tok);
+    if (t_str) ort->ReleaseValue(t_str);
+    if (t_voice) ort->ReleaseValue(t_voice);
+    if (t_speed) ort->ReleaseValue(t_speed);
+    if (out) ort->ReleaseValue(out);
+    env->ReleaseLongArrayElements(jtokens, tokens, JNI_ABORT);
+    env->ReleaseLongArrayElements(jstress, stress, JNI_ABORT);
+    return result;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeVocaError(JNIEnv * env, jobject) {
+    return env->NewStringUTF(ort_error.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_soultechnologies_soulmind_Engine_nativeVocaClose(JNIEnv *, jobject) {
+    ort_stop();
 }
