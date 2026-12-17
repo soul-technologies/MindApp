@@ -776,6 +776,46 @@ class MainActivity : Activity() {
         }
         col.addView(group)
         col.addView(noteLine("دوس على الصوت اللي تحبه وخلاص. صوت تليفونك أسرع ومش بينزّل حاجة، وSupertonic بيشتغل على أي تليفون."))
+
+        // tiny-voca ships no model in the APK: one file, downloaded once, kept in the app folder.
+        val vocaState = TextView(this)
+        vocaState.setTextColor(dim)
+        vocaState.textSize = 11f
+        vocaState.setPadding(dp(4), dp(2), dp(4), dp(6))
+        fun paintVoca() {
+            vocaState.text = if (vocaTts.modelsPresent())
+                "تايني فوكا: الموديل موجود · ٢٧ م.ب"
+            else
+                "تايني فوكا: الموديل مش منزّل · ٢٧ م.ب، مرة واحدة"
+        }
+        paintVoca()
+        val vocaBtn = TextView(this)
+        vocaBtn.text = if (vocaTts.modelsPresent()) "الموديل جاهز" else "نزّل موديل تايني فوكا (٢٧ م.ب)"
+        vocaBtn.setTextColor(if (vocaTts.modelsPresent()) dim else accent)
+        vocaBtn.textSize = 13f
+        vocaBtn.setPadding(dp(4), dp(6), dp(4), dp(10))
+        vocaBtn.setOnClickListener {
+            if (vocaTts.modelsPresent()) { speedLabel.text = "الموديل موجود خلاص"; return@setOnClickListener }
+            vocaBtn.text = "بنزّل… 0%"
+            speedLabel.text = "بنزّل موديل تايني فوكا… 0%"
+            Thread {
+                val err = vocaTts.download { pct ->
+                    runOnUiThread {
+                        vocaBtn.text = "بنزّل… $pct%"
+                        speedLabel.text = "بنزّل موديل تايني فوكا… $pct%"
+                    }
+                }
+                runOnUiThread {
+                    paintVoca()
+                    vocaBtn.text = if (vocaTts.modelsPresent()) "الموديل جاهز" else "نزّل موديل تايني فوكا (٢٧ م.ب)"
+                    vocaBtn.setTextColor(if (vocaTts.modelsPresent()) dim else accent)
+                    speedLabel.text = if (err == null) "الموديل نزل — دوس «اسمع عينة»" else err
+                }
+            }.start()
+        }
+        col.addView(vocaBtn)
+        col.addView(vocaState)
+        col.addView(noteLine("الموديل من صاحبه على Hugging Face، رخصة Apache-2.0. بينزل مرة واحدة وبيفضل في فولدر التطبيق."))
         val sysState = when {
             voiceEngine() != "system" -> "مش مختار"
             systemVoice.ready -> "شغال · ${systemVoice.voiceTag} · ${systemVoice.rate} هرتز"
