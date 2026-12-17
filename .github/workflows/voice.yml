@@ -14,16 +14,15 @@ jobs:
           echo "using committed sources"
           ls app/src/main/java/com/soultechnologies/soulmind/
       - name: signing key
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
         run: |
-          if [ ! -f signing/mind.jks ]; then
-            mkdir -p signing
-            keytool -genkeypair -keystore signing/mind.jks -storetype PKCS12 -storepass mindmind -keypass mindmind -alias mind -keyalg RSA -keysize 2048 -validity 10950 -dname "CN=Mind,O=Soul,C=Egypt"
-            git config user.name "mind-bot"
-            git config user.email "mind-bot@users.noreply.github.com"
-            git add -f signing/mind.jks
-            git commit -m "add signing key"
-            git push origin HEAD:main
-          fi
+          set -e
+          mkdir -p signing
+          if [ -z "$SIGNING_KEY_B64" ]; then echo "SIGNING_KEY_B64 secret missing"; exit 1; fi
+          printf '%s' "$SIGNING_KEY_B64" | base64 -d > signing/mind.jks
+          keytool -list -keystore signing/mind.jks -storepass "$SIGNING_STORE_PASS" 2>/dev/null | grep -E "mind|PrivateKeyEntry" || true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -109,6 +108,9 @@ jobs:
             grep -E "checked [0-9]+ sentences" /tmp/tests.log | tail -3 || true
           } >> "$GITHUB_STEP_SUMMARY"
       - name: assemble
+        env:
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          SIGNING_KEY_ALIAS: mind
         run: |
           set -o pipefail
           for i in 1 2 3; do
