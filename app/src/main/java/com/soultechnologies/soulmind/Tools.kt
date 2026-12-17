@@ -35,6 +35,7 @@ class Tools(private val act: Activity) {
         const val READ_FILE = "read_file"
         const val WRITE_FILE = "write_file"
         const val RUN_SHELL = "run_shell"
+        const val HTTP = "http_fetch"
         const val ALL = "all"
         const val DIR_NAME = "SoulMind"
 
@@ -42,13 +43,16 @@ class Tools(private val act: Activity) {
             OPEN_APP to "يفتح تطبيق",
             READ_FILE to "يقرا ملف انت تختاره",
             WRITE_FILE to "يكتب ملف انت تختاره",
-            RUN_SHELL to "يشغّل أمر"
+            RUN_SHELL to "يشغّل أمر",
+            HTTP to "يطلب من خدمة متصلة"
         )
     }
 
     data class Call(val name: String, val args: JSONObject, val shown: String)
 
     private val prefs: SharedPreferences get() = act.getSharedPreferences("tools", Context.MODE_PRIVATE)
+    private val secrets = Secrets(act)
+    private val conns = Connections(act)
     private val logFile: File get() = File(act.filesDir, "tool_log.txt")
 
     fun enabled(id: String): Boolean = prefs.getBoolean(id, false)
@@ -60,6 +64,7 @@ class Tools(private val act: Activity) {
         READ_FILE -> "هيقرا الملف: ${c.args.optString("path")}"
         WRITE_FILE -> "هيكتب الملف: ${c.args.optString("path")}"
         RUN_SHELL -> "هيشغّل الأمر:\n${c.args.optString("command")}"
+        HTTP -> httpShown(c.args)
         else -> c.shown
     }
 
@@ -67,6 +72,7 @@ class Tools(private val act: Activity) {
     fun needsAsk(c: Call): Boolean = when (c.name) {
         OPEN_APP, READ_FILE -> !allowedOnce(c.name)
         WRITE_FILE -> !allowedExact("w:" + c.args.optString("path"))
+        HTTP -> !allowedExact(exactKey(c))
         RUN_SHELL -> {
             val cmd = c.args.optString("command")
             val writes = cmd.contains(">") || cmd.contains("rm ") || cmd.contains("mv ") ||
@@ -78,7 +84,7 @@ class Tools(private val act: Activity) {
     }
 
     /** Whether the card offers "allow this always" (only for an exact command or an exact path). */
-    fun canAlways(c: Call): Boolean = c.name == RUN_SHELL || c.name == WRITE_FILE
+    fun canAlways(c: Call): Boolean = c.name == RUN_SHELL || c.name == WRITE_FILE || c.name == HTTP
 
     private fun allowedOnce(id: String): Boolean = prefs.getBoolean("once_$id", false)
     fun allowOnce(id: String) { prefs.edit().putBoolean("once_$id", true).apply() }
@@ -93,7 +99,11 @@ class Tools(private val act: Activity) {
         val s = HashSet(prefs.getStringSet("always", emptySet()) ?: emptySet())
         s.add(key); prefs.edit().putStringSet("always", s).apply()
     }
-    fun exactKey(c: Call): String = if (c.name == RUN_SHELL) "s:" + c.args.optString("command") else "w:" + c.args.optString("path")
+    fun exactKey(c: Call): String = when (c.name) {
+        RUN_SHELL -> "s:" + c.args.optString("command")
+        HTTP -> "h:" + c.args.optString("conn") + ":" + c.args.optString("path") + ":" + c.args.optString("query")
+        else -> "w:" + c.args.optString("path")
+    }
     fun alwaysList(): List<String> = (prefs.getStringSet("always", emptySet()) ?: emptySet()).sorted()
     fun revoke(key: String) {
         val s = HashSet(prefs.getStringSet("always", emptySet()) ?: emptySet())
@@ -131,6 +141,7 @@ class Tools(private val act: Activity) {
             READ_FILE -> readFile(c.args.optString("path"))
             WRITE_FILE -> writeFile(c.args.optString("path"), c.args.optString("content"))
             RUN_SHELL -> shell(c.args.optString("command"))
+            HTTP -> httpFetch(c.args.optString("conn"), c.args.optString("path"), c.args.optString("query"))
             else -> "أداة مش معروفة: ${c.name}"
         }
     } catch (e: Exception) {
@@ -162,6 +173,27 @@ class Tools(private val act: Activity) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         act.startActivity(i)
         return "فتحت ${pick.first}"
+    }
+
+    /** What the card and the log show for a request: the address and the parameters, never the key. */
+    private fun httpShown(args: JSONObject): String {
+        val c = conns.byId(args.optString("conn"))
+        val where = if (c != null) conns.shownUrl(c, args.optString("path"), args.optString("query"))
+                    else args.optString("conn") + args.optString("path")
+        return "هيطلب من ${c?.name ?: args.optString("conn")}:\n" + where
+    }
+
+    /**
+     * One real request to a service he connected. The key is read from the encrypted store, put in
+     * the place the connection says, and never returned, logged or shown.
+     */
+    private fun httpFetch(connId: String, path: String, query: String): String {
+        val c = conns.byId(connId) ?: return "مفيش خدمة بالاسم ده: $connId"
+        val key = secrets.get(c.id) ?: return "الخدمة ${c.name} لسه مش متصلة — اربطها من الإعدادات الأول"
+        val r = conns.get(c, path, query, key)
+        if (r.error != null) return "مش قادر أوصل لـ ${c.name}: ${r.error}"
+        if (r.code !in 200..299) return "${c.name} ردّ بـ ${r.code}: " + r.body.take(300)
+        return r.body.take(1500)
     }
 
     private fun norm(s: String): String = s.lowercase().replace(Regex("[\\u064B-\\u0652\\u0640]"), "").trim()
@@ -357,7 +389,7 @@ class Tools(private val act: Activity) {
 
     /** Qwen3's own tools block, or "" when no tool is on. */
     fun toolsBlock(): String {
-        val on = listOf(OPEN_APP, READ_FILE, WRITE_FILE, RUN_SHELL).filter { enabled(it) }
+        val on = listOf(OPEN_APP, READ_FILE, WRITE_FILE, RUN_SHELL, HTTP).filter { enabled(it) }
         if (on.isEmpty()) return ""
         val specs = JSONArray()
         for (id in on) specs.put(spec(id))
@@ -399,6 +431,13 @@ class Tools(private val act: Activity) {
                 req.put("command")
                 f.put("description", "شغّل أمر شل بصلاحيات التطبيق")
             }
+            HTTP -> {
+                props.put("conn", JSONObject().put("type", "string").put("description", "اسم الخدمة المتصلة زي ما هو في الإعدادات"))
+                props.put("path", JSONObject().put("type", "string").put("description", "مسار بعد عنوان الخدمة، سيبه فاضي لو مش محتاجه"))
+                props.put("query", JSONObject().put("type", "string").put("description", "سؤال في العنوان زي a=1&b=2، سيبه فاضي لو مش محتاجه"))
+                req.put("conn")
+                f.put("description", "اطلب بيانات من خدمة المستخدم متصلة بيها، بعد موافقته")
+            }
         }
         params.put("properties", props)
         params.put("required", req)
@@ -427,6 +466,7 @@ class Tools(private val act: Activity) {
         READ_FILE -> "هيقرا الملف: ${args.optString("path")}"
         WRITE_FILE -> "هيكتب الملف: ${args.optString("path")}"
         RUN_SHELL -> "هيشغّل الأمر:\n${args.optString("command")}"
+        HTTP -> httpShown(args)
         else -> name
     }
 }
