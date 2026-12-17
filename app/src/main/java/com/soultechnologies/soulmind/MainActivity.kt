@@ -360,6 +360,8 @@ class MainActivity : Activity() {
         addToolSwitch(d, "يقرا ويكتب ملف انت تختاره", listOf(Tools.READ_FILE, Tools.WRITE_FILE))
         addToolSwitch(d, "يشغّل أمر", listOf(Tools.RUN_SHELL))
         addToolSwitch(d, "يطلب من خدمة متصلة", listOf(Tools.HTTP))
+        addToolSwitch(d, "يقرا صفحة من الإنترنت", listOf(Tools.WEB_FETCH))
+        addToolSwitch(d, "يفتح رابط في المتصفح", listOf(Tools.WEB_OPEN))
 
         d.addView(sectionLabel("الاتصالات"))
         addConnRow(d, "GitHub")
@@ -2201,9 +2203,11 @@ class MainActivity : Activity() {
         card.addView(head)
 
         val note = TextView(this)
-        note.text = if (call.name == Tools.RUN_SHELL)
-            "بيتنفذ كتطبيق SoulMind نفسه، بصلاحيات التطبيق وجوه."
-        else "محتاج موافقتك قبل ما يتنفذ."
+        note.text = when (call.name) {
+            Tools.RUN_SHELL -> "بيتنفذ كتطبيق SoulMind نفسه، بصلاحيات التطبيق وجوه."
+            Tools.WEB_FETCH, Tools.WEB_OPEN, Tools.HTTP -> "الطلب ده بيخرج من التليفون للعنوان اللي فوق."
+            else -> "محتاج موافقتك قبل ما يتنفذ."
+        }
         note.setTextColor(dim)
         note.textSize = 11f
         note.setPadding(0, dp(6), 0, dp(8))
