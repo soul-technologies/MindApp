@@ -15,6 +15,13 @@ object Engine {
     external fun nativeInfo(): String
     external fun nativeEspeakInit(dataDir: String): Boolean
     external fun nativeIpa(text: String): String
+    /** The ONNX Runtime the APK actually ships, as the library reports it. */
+    external fun nativeVocaVersion(): String
+    /** Loads the tiny-voca model on the shared runtime; null on success, else the reason. */
+    external fun nativeVocaLoad(path: String): String?
+    external fun nativeVocaRun(tokens: LongArray, stress: LongArray, voice: Long, speed: Float): FloatArray?
+    external fun nativeVocaError(): String
+    external fun nativeVocaClose()
     external fun nativeSampler(
         temp: Float, topK: Int, topP: Float, minP: Float,
         penaltyLastN: Int, repeat: Float, freq: Float, present: Float,
