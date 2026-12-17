@@ -131,6 +131,20 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: apk info
+        run: |
+          set -o pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          {
+            echo "## apk info"
+            echo '```'
+            echo "apk_sha256 $(sha256sum "$APK" | cut -d' ' -f1)"
+            echo "apk_bytes $(stat -c%s "$APK")"
+            "$BT/aapt2" dump badging "$APK" 2>/dev/null | grep -E "^package:" | head -1
+            "$BT/apksigner" verify --print-certs "$APK" 2>/dev/null | grep -E "SHA-256 digest|Signer #1 certificate DN" | head -4
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: upload apk artifact
         uses: actions/upload-artifact@v4
         with:
