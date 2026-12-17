@@ -14,7 +14,9 @@ android {
         targetSdk = 34
         versionCode = 27
         versionName = "0.9.3"
-        ndk { abiFilters += listOf("arm64-v8a") }
+        // arm64 only for real builds. The design-proof emulator on CI is x86_64, so it passes
+        // -Pabis=x86_64 and gets a throwaway build it can actually install.
+        ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a").split(",") }
         externalNativeBuild {
             cmake {
                 arguments += "-DANDROID_STL=c++_static"
