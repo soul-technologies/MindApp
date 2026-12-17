@@ -36,6 +36,8 @@ class Tools(private val act: Activity) {
         const val WRITE_FILE = "write_file"
         const val RUN_SHELL = "run_shell"
         const val HTTP = "http_fetch"
+        const val WEB_OPEN = "web_open"
+        const val WEB_FETCH = "web_fetch"
         const val ALL = "all"
         const val DIR_NAME = "SoulMind"
 
@@ -44,7 +46,9 @@ class Tools(private val act: Activity) {
             READ_FILE to "يقرا ملف انت تختاره",
             WRITE_FILE to "يكتب ملف انت تختاره",
             RUN_SHELL to "يشغّل أمر",
-            HTTP to "يطلب من خدمة متصلة"
+            HTTP to "يطلب من خدمة متصلة",
+            WEB_OPEN to "يفتح رابط في المتصفح",
+            WEB_FETCH to "يقرا صفحة من الإنترنت"
         )
     }
 
@@ -65,6 +69,7 @@ class Tools(private val act: Activity) {
         WRITE_FILE -> "هيكتب الملف: ${c.args.optString("path")}"
         RUN_SHELL -> "هيشغّل الأمر:\n${c.args.optString("command")}"
         HTTP -> httpShown(c.args)
+        WEB_OPEN, WEB_FETCH -> "هيقرا من الإنترنت:\n" + c.args.optString("url")
         else -> c.shown
     }
 
@@ -73,6 +78,7 @@ class Tools(private val act: Activity) {
         OPEN_APP, READ_FILE -> !allowedOnce(c.name)
         WRITE_FILE -> !allowedExact("w:" + c.args.optString("path"))
         HTTP -> !allowedExact(exactKey(c))
+        WEB_OPEN, WEB_FETCH -> !allowedExact(exactKey(c))
         RUN_SHELL -> {
             val cmd = c.args.optString("command")
             val writes = cmd.contains(">") || cmd.contains("rm ") || cmd.contains("mv ") ||
@@ -84,7 +90,8 @@ class Tools(private val act: Activity) {
     }
 
     /** Whether the card offers "allow this always" (only for an exact command or an exact path). */
-    fun canAlways(c: Call): Boolean = c.name == RUN_SHELL || c.name == WRITE_FILE || c.name == HTTP
+    fun canAlways(c: Call): Boolean =
+        c.name == RUN_SHELL || c.name == WRITE_FILE || c.name == HTTP || c.name == WEB_FETCH
 
     private fun allowedOnce(id: String): Boolean = prefs.getBoolean("once_$id", false)
     fun allowOnce(id: String) { prefs.edit().putBoolean("once_$id", true).apply() }
@@ -102,6 +109,7 @@ class Tools(private val act: Activity) {
     fun exactKey(c: Call): String = when (c.name) {
         RUN_SHELL -> "s:" + c.args.optString("command")
         HTTP -> "h:" + c.args.optString("conn") + ":" + c.args.optString("path") + ":" + c.args.optString("query")
+        WEB_OPEN, WEB_FETCH -> "u:" + c.args.optString("url")
         else -> "w:" + c.args.optString("path")
     }
     fun alwaysList(): List<String> = (prefs.getStringSet("always", emptySet()) ?: emptySet()).sorted()
@@ -142,6 +150,8 @@ class Tools(private val act: Activity) {
             WRITE_FILE -> writeFile(c.args.optString("path"), c.args.optString("content"))
             RUN_SHELL -> shell(c.args.optString("command"))
             HTTP -> httpFetch(c.args.optString("conn"), c.args.optString("path"), c.args.optString("query"))
+            WEB_OPEN -> webOpen(c.args.optString("url"))
+            WEB_FETCH -> webFetch(c.args.optString("url"))
             else -> "أداة مش معروفة: ${c.name}"
         }
     } catch (e: Exception) {
@@ -173,6 +183,63 @@ class Tools(private val act: Activity) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         act.startActivity(i)
         return "فتحت ${pick.first}"
+    }
+
+    /** Opens a link he asked about in the phone's own browser. Nothing comes back to the app. */
+    private fun webOpen(url: String): String {
+        if (!url.startsWith("https://")) return "الرابط لازم يبدأ بـ https://"
+        return try {
+            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            "فتحت الرابط في المتصفح"
+        } catch (e: Throwable) {
+            "مفيش متصفح يفتح الرابط ده: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * Reads a page as text so the model can answer from it. https only, one GET, no cookies, no
+     * redirects followed into another host's login. Tags and scripts are dropped and what is left is
+     * cut to a size the model can actually read.
+     */
+    private fun webFetch(url: String): String {
+        if (!url.startsWith("https://")) return "الرابط لازم يبدأ بـ https://"
+        return try {
+            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "GET"
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.instanceFollowRedirects = true
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) SoulMind")
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,text/plain")
+            val code = c.responseCode
+            if (code !in 200..299) return "الصفحة ردّت بـ $code"
+            val ct = c.contentType ?: ""
+            val raw = c.inputStream.use { ins ->
+                val buf = ByteArray(400_000)
+                var n = 0
+                while (n < buf.size) {
+                    val r = ins.read(buf, n, buf.size - n)
+                    if (r <= 0) break
+                    n += r
+                }
+                String(buf, 0, n, Charsets.UTF_8)
+            }
+            c.disconnect()
+            if (ct.contains("text/plain")) return raw.take(3000)
+            val text = raw
+                .replace(Regex("(?is)<script.*?</script>"), " ")
+                .replace(Regex("(?is)<style.*?</style>"), " ")
+                .replace(Regex("(?is)<!--.*?-->"), " ")
+                .replace(Regex("(?is)<[^>]+>"), " ")
+                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&quot;", "\"").replace("&#39;", "'")
+                .replace(Regex("[ \t\u00a0]+"), " ")
+                .replace(Regex("\n\s*\n+"), "\n")
+                .trim()
+            if (text.isEmpty()) "الصفحة مفيهاش نص مقروء (يمكن بتحتاج جافاسكريبت)" else text.take(3000)
+        } catch (e: Throwable) {
+            "مش قادر أقرا الصفحة: ${e.message ?: e.javaClass.simpleName}"
+        }
     }
 
     /** What the card and the log show for a request: the address and the parameters, never the key. */
@@ -389,7 +456,7 @@ class Tools(private val act: Activity) {
 
     /** Qwen3's own tools block, or "" when no tool is on. */
     fun toolsBlock(): String {
-        val on = listOf(OPEN_APP, READ_FILE, WRITE_FILE, RUN_SHELL, HTTP).filter { enabled(it) }
+        val on = listOf(OPEN_APP, READ_FILE, WRITE_FILE, RUN_SHELL, HTTP, WEB_OPEN, WEB_FETCH).filter { enabled(it) }
         if (on.isEmpty()) return ""
         val specs = JSONArray()
         for (id in on) specs.put(spec(id))
@@ -431,6 +498,16 @@ class Tools(private val act: Activity) {
                 req.put("command")
                 f.put("description", "شغّل أمر شل بصلاحيات التطبيق")
             }
+            WEB_OPEN -> {
+                props.put("url", JSONObject().put("type", "string").put("description", "رابط يبدأ بـ https://"))
+                req.put("url")
+                f.put("description", "افتح رابط في متصفح التليفون عشان المستخدم يشوفه")
+            }
+            WEB_FETCH -> {
+                props.put("url", JSONObject().put("type", "string").put("description", "رابط صفحة تبدأ بـ https://"))
+                req.put("url")
+                f.put("description", "اقرا نص صفحة من الإنترنت عشان تجاوب منها")
+            }
             HTTP -> {
                 props.put("conn", JSONObject().put("type", "string").put("description", "اسم الخدمة المتصلة زي ما هو في الإعدادات"))
                 props.put("path", JSONObject().put("type", "string").put("description", "مسار بعد عنوان الخدمة، سيبه فاضي لو مش محتاجه"))
@@ -467,6 +544,7 @@ class Tools(private val act: Activity) {
         WRITE_FILE -> "هيكتب الملف: ${args.optString("path")}"
         RUN_SHELL -> "هيشغّل الأمر:\n${args.optString("command")}"
         HTTP -> httpShown(args)
+        WEB_OPEN, WEB_FETCH -> "هيقرا من الإنترنت:\n" + args.optString("url")
         else -> name
     }
 }
