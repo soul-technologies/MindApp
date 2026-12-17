@@ -60,6 +60,7 @@ class MainActivity : Activity() {
     private lateinit var convList: LinearLayout
     private lateinit var search: EditText
     private lateinit var voice: Voice
+    private lateinit var vocaTts: VocaTts
     private lateinit var systemVoice: SystemVoice
     private lateinit var secrets: Secrets
     private lateinit var speakBtn: TextView
@@ -93,6 +94,7 @@ class MainActivity : Activity() {
         Engine.nativeInit()
         store = Store(filesDir)
         voice = Voice(filesDir)
+        vocaTts = VocaTts(filesDir)
         systemVoice = SystemVoice(this, filesDir)
         secrets = Secrets(this)
         tools = Tools(this)
@@ -743,24 +745,24 @@ class MainActivity : Activity() {
         val group = RadioGroup(this)
         group.orientation = RadioGroup.VERTICAL
         group.setPadding(dp(4), dp(2), dp(4), dp(2))
-        val engineKeys = listOf("system", "supertonic", "kemetone")
+        val engineKeys = listOf("voca", "system", "supertonic")
         val engineNames = listOf(
+            "تايني فوكا (مصري)",
             "صوت تليفونك المصري",
-            "Supertonic 3",
-            "KemeTone (اتشال)"
+            "Supertonic 3"
         )
         val engineStates = listOf(
+            if (vocaTts.modelsPresent()) "متاح" else "محتاج ملف الموديل",
             if (systemVoice.ready) "متاح · ${systemVoice.voiceTag}" else if (systemVoice.failed != null) "مش شغال" else "بيتفحص",
-            if (voice.modelsPresent()) "متاح" else "محتاج تنزيل",
-            "مش هينزل — استبدلناه بصوت تايني فوكا"
+            if (voice.modelsPresent()) "متاح" else "محتاج تنزيل"
         )
         val currentEngine = voiceEngine()
         for ((i, k) in engineKeys.withIndex()) {
             val rb = RadioButton(this)
             rb.text = engineNames[i] + "  ·  " + engineStates[i]
-            rb.setTextColor(if (k == "kemetone") dim else ink)
+            rb.setTextColor(ink)
             rb.textSize = 13f
-            rb.isEnabled = k != "kemetone"
+            rb.isEnabled = true
             rb.isChecked = k == currentEngine
             rb.setPadding(dp(2), dp(6), dp(2), dp(6))
             rb.setOnClickListener {
@@ -796,6 +798,15 @@ class MainActivity : Activity() {
             val line = "إزيك يا أحمد، أنا سول مايند. النهاردة الجو حلو، تحب نعمل إيه؟"
             sampleState.text = "بيتكلم…"
             Thread {
+                if (voiceEngine() == "voca") {
+                    val err = vocaTts.speak(line)
+                    runOnUiThread {
+                        sampleState.text = if (err == null)
+                            "تايني فوكا · 24000 هرتز · espeak + القواعد + الموديل"
+                        else "تايني فوكا: $err"
+                    }
+                    return@Thread
+                }
                 val wantSystem = voiceEngine() == "system"
                 if (!wantSystem && !voice.modelsPresent()) {
                     runOnUiThread { sampleState.text = "الصوت ده مش منزّل — نزّله من «نزّل الصوت» الأول" }
@@ -1284,7 +1295,23 @@ class MainActivity : Activity() {
     private fun speak(text: String, ctl: TextView? = null) {
         val t = text.trim()
         if (t.isEmpty() || voiceBusy) return
-        val useSystem = voiceEngine() == "system"
+        val engine = voiceEngine()
+        val useSystem = engine == "system"
+        if (engine == "voca") {
+            if (!vocaTts.modelsPresent()) { voiceDialog(); return }
+            voiceBusy = true
+            voiceLoading = false
+            if (ctl != null) paintCtl(ctl)
+            Thread {
+                val err = vocaTts.speak(t)
+                runOnUiThread {
+                    voiceBusy = false
+                    if (ctl != null) paintCtl(ctl)
+                    if (err != null) speedLabel.text = "تايني فوكا: $err"
+                }
+            }.start()
+            return
+        }
         if (!useSystem && !voice.modelsPresent()) { voiceDialog(); return }
         voiceBusy = true
         voiceLoading = true
