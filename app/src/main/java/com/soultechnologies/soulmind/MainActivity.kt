@@ -2511,7 +2511,7 @@ class MainActivity : Activity() {
     }
 
     private fun runTool(call: Tools.Call) {
-        tools.allowOnce(call.name)
+        // Nothing is remembered here: the approval belongs to this one call and dies with it.
         val pending = addBubble("بينفّذ…", false)
         Thread {
             val result = tools.run(call)
