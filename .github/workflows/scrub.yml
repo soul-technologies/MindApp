@@ -34,7 +34,8 @@ jobs:
             --tag-name-filter cat -- --all
           echo "STEP: filter-branch done"
           git log --oneline -3
-          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            || git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           echo "STEP: pushing"
           git push --force origin --all
           echo "STEP: pushed"
