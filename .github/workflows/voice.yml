@@ -6,6 +6,10 @@ on:
         description: "Publish the APK as a GitHub release (true) or only build and test (false)"
         required: false
         default: "false"
+      use_next_key:
+        description: "Sign with the rotation key (true) or the old key (false)"
+        required: false
+        default: "true"
 permissions:
   contents: write
 concurrency: build
@@ -20,14 +24,24 @@ jobs:
           ls app/src/main/java/com/soultechnologies/soulmind/
       - name: signing key
         env:
-          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
-          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
+          KEY_NEXT: ${{ secrets.SIGNING_NEXT_KEY_B64 }}
+          PASS_NEXT: ${{ secrets.SIGNING_NEXT_PASS }}
+          KEY_OLD: ${{ secrets.SIGNING_KEY_B64 }}
+          PASS_OLD: ${{ secrets.SIGNING_STORE_PASS }}
         run: |
           set -e
           mkdir -p signing
-          if [ -z "$SIGNING_KEY_B64" ]; then echo "SIGNING_KEY_B64 secret missing"; exit 1; fi
-          printf '%s' "$SIGNING_KEY_B64" | base64 -d > signing/mind.jks
-          keytool -list -keystore signing/mind.jks -storepass "$SIGNING_STORE_PASS" 2>/dev/null | grep -E "mind|PrivateKeyEntry" || true
+          # The rotation key is the default from 0.9.3 on. The old key stays reachable so a
+          # rollback build can still be produced if the new one ever has to be retired.
+          if [ "${{ github.event.inputs.use_next_key }}" = "false" ]; then
+            KEY="$KEY_OLD"; PASS="$PASS_OLD"; echo "signing with the old key"
+          else
+            KEY="$KEY_NEXT"; PASS="$PASS_NEXT"; echo "signing with the rotation key"
+          fi
+          if [ -z "$KEY" ]; then echo "signing key secret missing"; exit 1; fi
+          printf '%s' "$KEY" | base64 -d > signing/mind.jks
+          keytool -list -keystore signing/mind.jks -storepass "$PASS" 2>/dev/null | grep -E "mind|PrivateKeyEntry" || true
+          echo "SIGNING_STORE_PASS=$PASS" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -114,7 +128,6 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
       - name: assemble
         env:
-          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
           SIGNING_KEY_ALIAS: mind
         run: |
           set -o pipefail
