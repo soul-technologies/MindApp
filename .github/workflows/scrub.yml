@@ -23,15 +23,21 @@ jobs:
           set -o pipefail
           set -x
           exec > >(tee -a /tmp/log) 2>&1
-          trap 'rc=$?; sleep 1; { echo "## scrub exit $rc"; echo "```"; tail -c 6000 /tmp/log; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          trap 'rc=$?; sleep 1; { echo "## scrub exit $rc"; tail -c 5000 /tmp/log | sed "s/^/LOG: /"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          echo "STEP: start"
+          git status --short | head -5
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
           export FILTER_BRANCH_SQUELCH_WARNING=1
           git filter-branch --force --prune-empty \
             --tree-filter 'rm -f signing/mind.jks; for f in $(grep -rl mindmind . 2>/dev/null); do sed -i s/mindmind/REDACTED/g "$f"; done; true' \
             --tag-name-filter cat -- --all
+          echo "STEP: filter-branch done"
+          git log --oneline -3
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          echo "STEP: pushing"
           git push --force origin --all
+          echo "STEP: pushed"
           git push --force origin --tags || true
 
       - name: verify
