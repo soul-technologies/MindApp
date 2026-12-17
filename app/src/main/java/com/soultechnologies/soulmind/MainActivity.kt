@@ -889,10 +889,19 @@ class MainActivity : Activity() {
             vocaBtn.text = "بنزّل… 0%"
             speedLabel.text = "بنزّل موديل تايني فوكا… 0%"
             Thread {
-                val err = vocaTts.download { pct ->
+                val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { null }
+                val assets = "https://github.com/soul-technologies/MindApp/releases/download/v" + (ver ?: "0.9.4") + "/"
+                // The data tree first: a model without eSpeak data cannot say a word.
+                val dataErr = vocaTts.provisionEspeak(assets) { pct ->
                     runOnUiThread {
-                        vocaBtn.text = "بنزّل… $pct%"
-                        speedLabel.text = "بنزّل موديل تايني فوكا… $pct%"
+                        vocaBtn.text = "بنزّل بيانات الصوت… $pct%"
+                        speedLabel.text = "بنزّل بيانات الصوت… $pct%"
+                    }
+                }
+                val err = if (dataErr != null) dataErr else vocaTts.download { pct ->
+                    runOnUiThread {
+                        vocaBtn.text = "بنزّل الموديل… $pct%"
+                        speedLabel.text = "بنزّل الموديل… $pct%"
                     }
                 }
                 runOnUiThread {
