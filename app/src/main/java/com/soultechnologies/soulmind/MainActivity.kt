@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private lateinit var speakBtn: TextView
     private var autoSpeak = false
     private var voiceBusy = false
+    /** True while the first sentence is still being synthesised, so the button never looks dead. */
+    private var voiceLoading = false
     private val ctlOf = HashMap<TextView, TextView>()
     private lateinit var tools: Tools
     private var speakingCtl: TextView? = null
@@ -1039,7 +1041,7 @@ class MainActivity : Activity() {
             speakBtn.setTextColor(dim)
             return
         }
-        speakBtn.text = if (autoSpeak) "الصوت: مفتوح" else "الصوت: مقفول"
+        speakBtn.text = if (autoSpeak) "بيتكلم لوحده: مفتوح" else "بيتكلم لوحده: مقفول — بيتكلم بس لما تدوس ▶"
         speakBtn.setTextColor(if (autoSpeak) accent else dim)
     }
 
@@ -1126,12 +1128,10 @@ class MainActivity : Activity() {
 
     private fun paintCtl(ctl: TextView) {
         val speaking = ctl === speakingCtl
-        if (speaking) {
-            ctl.text = "قف"
-            ctl.setTextColor(accent)
-        } else {
-            ctl.text = "\uD83D\uDD0A اسمع"
-            ctl.setTextColor(dim)
+        when {
+            speaking && voiceLoading -> { ctl.text = "…"; ctl.setTextColor(accent) }
+            speaking -> { ctl.text = "قف"; ctl.setTextColor(accent) }
+            else -> { ctl.text = "\u25B6 اسمع"; ctl.setTextColor(dim) }
         }
         ctl.visibility = View.VISIBLE
     }
@@ -1222,13 +1222,24 @@ class MainActivity : Activity() {
         val useSystem = voiceEngine() == "system"
         if (!useSystem && !voice.modelsPresent()) { voiceDialog(); return }
         voiceBusy = true
+        voiceLoading = true
         speakingCtl = ctl
         if (ctl != null) paintCtl(ctl)
-        speedLabel.text = "بتكلم…"
+        speedLabel.text = "بيجهز الصوت…"
         Thread {
-            if (useSystem && systemVoice.prepare()) systemVoice.speak(t) else voice.speak(t)
+            val started = { _: String ->
+                if (voiceLoading) {
+                    voiceLoading = false
+                    runOnUiThread {
+                        if (ctl != null) paintCtl(ctl)
+                        speedLabel.text = "بتكلم…"
+                    }
+                }
+            }
+            if (useSystem && systemVoice.prepare()) systemVoice.speak(t, started) else voice.speak(t, started)
             runOnUiThread {
                 voiceBusy = false
+                voiceLoading = false
                 speakingCtl = null
                 if (ctl != null) paintCtl(ctl)
                 if (!generating) speedLabel.text = ""
