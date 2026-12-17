@@ -6,7 +6,7 @@ import java.io.File
 
 class Store(root: File) {
 
-    data class Msg(val role: String, val text: String)
+    data class Msg(val role: String, val text: String, val quote: String? = null)
 
     class Conv(val id: String, var title: String, var date: Long) {
         val msgs = ArrayList<Msg>()
@@ -28,7 +28,7 @@ class Store(root: File) {
                     val arr = o.optJSONArray("msgs") ?: JSONArray()
                     for (i in 0 until arr.length()) {
                         val m = arr.getJSONObject(i)
-                        c.msgs.add(Msg(m.optString("role"), m.optString("text")))
+                        c.msgs.add(Msg(m.optString("role"), m.optString("text"), m.optString("q", null)))
                     }
                     out.add(c)
                 } catch (e: Exception) {
@@ -52,6 +52,7 @@ class Store(root: File) {
             val j = JSONObject()
             j.put("role", m.role)
             j.put("text", m.text)
+            if (m.quote != null) j.put("q", m.quote)
             arr.put(j)
         }
         o.put("msgs", arr)
