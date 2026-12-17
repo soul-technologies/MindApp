@@ -75,6 +75,10 @@ class MainActivity : Activity() {
     private var bubble: TextView? = null
     private var lastUiAt = 0L
     private var saveWarnedAt = 0L
+    /** The message he chose to reply to, waiting for the next send. */
+    private var replyTo: String? = null
+    /** The quote this turn is answering, so the reply shows it too. */
+    private var turnQuote: String? = null
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
     private val tuning by lazy { Tuning(getSharedPreferences("tune", MODE_PRIVATE)) }
@@ -941,7 +945,8 @@ class MainActivity : Activity() {
     private fun renderChat() {
         chat.removeAllViews()
         ctlOf.clear()
-        for ((i, m) in current.msgs.withIndex()) addBubble(m.text, m.role == "user", i)
+        bubbleOf.clear()
+        for ((i, m) in current.msgs.withIndex()) addBubble(m.text, m.role == "user", i, m.quote)
         addRetryRow()
         scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
     }
@@ -966,13 +971,13 @@ class MainActivity : Activity() {
         chat.addView(t)
     }
 
-    private fun addBubble(text: String, fromUser: Boolean, msgIndex: Int = -1): TextView {
+    private fun addBubble(text: String, fromUser: Boolean, msgIndex: Int = -1, quote: String? = null): TextView {
         val tv = TextView(this)
-        if (msgIndex >= 0) tv.setOnLongClickListener { askDelete(msgIndex); true }
+        if (msgIndex >= 0) tv.setOnLongClickListener { messageSheet(msgIndex); true }
         tv.text = text
         tv.setTextColor(ink)
         tv.textSize = 15f
-        tv.setTextIsSelectable(true)
+        tv.setTextIsSelectable(false)
         tv.setPadding(dp(14), dp(10), dp(14), dp(10))
         tv.background = round(if (fromUser) bubbleUser else bubbleModel)
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -995,7 +1000,25 @@ class MainActivity : Activity() {
             paintCtl(sp)
             row.addView(sp)
         }
-        chat.addView(row, lp)
+        val holder = LinearLayout(this)
+        holder.orientation = LinearLayout.VERTICAL
+        if (!quote.isNullOrBlank()) {
+            val q = TextView(this)
+            q.text = quote
+            q.setTextColor(dim)
+            q.textSize = 12f
+            q.maxLines = 2
+            q.ellipsize = TextUtils.TruncateAt.END
+            q.setPadding(dp(10), dp(6), dp(10), dp(6))
+            q.background = round(Color.parseColor("#202024"), 10)
+            q.setOnClickListener { jumpToQuote(quote) }
+            holder.addView(q, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(2) })
+        }
+        holder.addView(row)
+        chat.addView(holder, lp)
+        if (msgIndex >= 0) bubbleOf[msgIndex] = tv
         if (fromUser) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } else stick()
         return tv
     }
@@ -1114,6 +1137,62 @@ class MainActivity : Activity() {
     }
 
     /** Long-press on a bubble: remove the message from the conversation and from what the model sees. */
+    /** Long-press on any message: copy, reply, delete, or select part of the text. */
+    private fun messageSheet(index: Int) {
+        if (index < 0 || index >= current.msgs.size) return
+        val msg = current.msgs[index]
+        val items = arrayOf("نسخ", "رد", "حذف", "اختار جزء من النص")
+        AlertDialog.Builder(this)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> copyMessage(msg.text)
+                    1 -> startReply(msg.text)
+                    2 -> askDelete(index)
+                    3 -> {
+                        // Selection is off by default so a long press opens this sheet; here he asks for it.
+                        val tv = bubbleViewAt(index)
+                        tv?.setTextIsSelectable(true)
+                        tv?.requestFocus()
+                        speedLabel.text = "دوس مطوّل على الكلام عشان تحدد جزء"
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun copyMessage(text: String) {
+        try {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("SoulMind", text))
+            speedLabel.text = "اتنسخ"
+        } catch (e: Throwable) {
+            speedLabel.text = "مش قادر أنسخ"
+        }
+    }
+
+    private fun startReply(quoted: String) {
+        replyTo = quoted
+        val short = if (quoted.length > 40) quoted.substring(0, 40) + "…" else quoted
+        input.hint = "رد على: $short"
+        input.requestFocus()
+    }
+
+    /** Every bubble keeps its message index, so the sheet and the jump can find it again. */
+    private val bubbleOf = HashMap<Int, TextView>()
+
+    private fun bubbleViewAt(index: Int): TextView? = bubbleOf[index]
+
+    private fun jumpToQuote(quoted: String) {
+        val at = current.msgs.indexOfFirst { it.text == quoted }
+        if (at < 0) return
+        val tv = bubbleOf[at] ?: return
+        scroll.post {
+            scroll.smoothScrollTo(0, tv.top)
+            tv.alpha = 0.55f
+            tv.animate().alpha(1f).setDuration(600).start()
+        }
+    }
+
     private fun askDelete(index: Int) {
         if (index < 0 || index >= current.msgs.size) return
         if (generating) { speedLabel.text = "استنى الرد يخلص"; return }
@@ -1557,13 +1636,17 @@ class MainActivity : Activity() {
         val q = input.text.toString().trim()
         if (q.isEmpty()) return
         input.setText("")
-        current.msgs.add(Store.Msg("user", q))
+        val quoted = replyTo
+        replyTo = null
+        input.hint = null
+        turnQuote = quoted
+        current.msgs.add(Store.Msg("user", q, quoted))
         if (current.msgs.count { it.role == "user" } == 1) {
             current.title = if (q.length > 40) q.substring(0, 40) else q
         }
         current.date = System.currentTimeMillis()
         saveConv()
-        addBubble(q, true)
+        addBubble(q, true, current.msgs.size - 1, quoted)
         startGeneration()
     }
 
@@ -1650,7 +1733,7 @@ class MainActivity : Activity() {
                     }
                     else -> {
                         bubble?.text = answer
-                        current.msgs.add(Store.Msg("assistant", answer))
+                        current.msgs.add(Store.Msg("assistant", answer, turnQuote))
                         current.date = System.currentTimeMillis()
                         saveConv()
                         refreshConversations()
