@@ -30,7 +30,7 @@ jobs:
           git config user.email "mind-bot@users.noreply.github.com"
           export FILTER_BRANCH_SQUELCH_WARNING=1
           git filter-branch --force --prune-empty \
-            --tree-filter 'rm -f signing/mind.jks; grep -rlZ mindmind . 2>/dev/null | xargs -0 -r sed -i s/mindmind/REDACTED/g || true; true' \
+            --tree-filter 'rm -f signing/mind.jks; grep -rlZ --exclude-dir=.github mindmind . 2>/dev/null | xargs -0 -r sed -i s/mindmind/REDACTED/g || true; true' \
             --tag-name-filter cat -- --all
           echo "STEP: filter-branch done"
           git log --oneline -3
