@@ -23,14 +23,14 @@ jobs:
           set -o pipefail
           set -x
           exec > >(tee -a /tmp/log) 2>&1
-          trap 'rc=$?; sleep 1; { echo "## scrub exit $rc"; tail -c 5000 /tmp/log | sed "s/^/LOG: /"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          trap 'rc=$?; sleep 1; { echo "## scrub exit $rc"; tail -c 1500 /tmp/log | sed "s/^/LOG: /"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
           echo "STEP: start"
           git status --short | head -5
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
           export FILTER_BRANCH_SQUELCH_WARNING=1
           git filter-branch --force --prune-empty \
-            --tree-filter 'rm -f signing/mind.jks; for f in $(grep -rl mindmind . 2>/dev/null); do sed -i s/mindmind/REDACTED/g "$f"; done; true' \
+            --tree-filter 'rm -f signing/mind.jks; grep -rlZ mindmind . 2>/dev/null | xargs -0 -r sed -i s/mindmind/REDACTED/g || true; true' \
             --tag-name-filter cat -- --all
           echo "STEP: filter-branch done"
           git log --oneline -3
