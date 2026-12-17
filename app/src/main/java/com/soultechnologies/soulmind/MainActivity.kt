@@ -359,6 +359,7 @@ class MainActivity : Activity() {
         addToolSwitch(d, "يفتح تطبيق", listOf(Tools.OPEN_APP))
         addToolSwitch(d, "يقرا ويكتب ملف انت تختاره", listOf(Tools.READ_FILE, Tools.WRITE_FILE))
         addToolSwitch(d, "يشغّل أمر", listOf(Tools.RUN_SHELL))
+        addToolSwitch(d, "يطلب من خدمة متصلة", listOf(Tools.HTTP))
 
         d.addView(sectionLabel("الاتصالات"))
         addConnRow(d, "GitHub")
@@ -723,8 +724,7 @@ class MainActivity : Activity() {
         col = colConn
         col.addView(sectionLabel("توصيل خدمات"))
         col.addView(noteLine("المفاتيح بتتخزن مشفّرة جوه التليفون، ومش بتظهر تاني بعد ما تحفظها."))
-        connRow(col, "github", "GitHub", "توكن شخصي (يبدأ بـ ghp_)")
-        connRow(col, "gemini", "Google AI Studio", "مفتاح Gemini API")
+        connList(col)
 
         col.addView(sectionLabel("الأدوات"))
         val folderNow = tools.shownPath()
@@ -1499,6 +1499,195 @@ class MainActivity : Activity() {
         } catch (e: Throwable) {
             speedLabel.text = "مشكلة في الإعدادات"
         }
+    }
+
+    /**
+     * Every service he connected, in one list he can add to. Each row carries the last real answer
+     * the service gave, so "connected" is never a claim without evidence.
+     */
+    private fun connList(col: LinearLayout) {
+        val conns = Connections(this)
+        val holder = LinearLayout(this)
+        holder.orientation = LinearLayout.VERTICAL
+        holder.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        col.addView(holder)
+
+        fun label(kind: String): String = when (kind) {
+            "bearer" -> "المفتاح في هيدر Authorization"
+            "header" -> "المفتاح في هيدر باسمه"
+            else -> "المفتاح في العنوان كسؤال"
+        }
+
+        fun redraw() {
+            holder.removeAllViews()
+            for (c in conns.list()) {
+                val row = LinearLayout(this)
+                row.orientation = LinearLayout.VERTICAL
+                row.setPadding(dp(4), dp(9), dp(4), dp(9))
+
+                val head = LinearLayout(this)
+                head.orientation = LinearLayout.HORIZONTAL
+                head.gravity = Gravity.CENTER_VERTICAL
+                val name = TextView(this)
+                name.text = c.name
+                name.setTextColor(ink)
+                name.textSize = 13f
+                head.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+                val test = TextView(this)
+                test.text = if (secrets.has(c.id)) "جرّب" else "اربط"
+                test.setTextColor(accent)
+                test.textSize = 12f
+                test.setPadding(dp(12), dp(6), dp(12), dp(6))
+                head.addView(test, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(16) })
+
+                val drop = TextView(this)
+                drop.text = if (secrets.has(c.id)) "فصل" else "احذف"
+                drop.setTextColor(dim)
+                drop.textSize = 12f
+                drop.setPadding(dp(8), dp(6), dp(2), dp(6))
+                head.addView(drop, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(8) })
+                row.addView(head)
+
+                val state = TextView(this)
+                state.setTextColor(dim)
+                state.textSize = 11f
+                state.setPadding(0, dp(2), 0, 0)
+                val note = conns.lastNote(c.id)
+                state.text = when {
+                    !secrets.has(c.id) -> "مش متصل · " + label(c.kind)
+                    note == null -> "المفتاح محفوظ، ولسه ما اتجربش على الخدمة"
+                    else -> note
+                }
+                row.addView(state)
+                holder.addView(row)
+
+                fun testNow(conn: Connections.Conn, key: String) {
+                    state.text = "بجرّب على ${conn.name}…"
+                    Thread {
+                        val r = conns.get(conn, "", "", key)
+                        val line = when {
+                            r.error != null -> "مش عارف أوصل: " + r.error.take(90)
+                            r.code in 200..299 -> "شغال · رد ${r.code} · " + r.body.replace("\n", " ").take(60)
+                            r.code == 401 || r.code == 403 -> "الخدمة رفضت المفتاح (${r.code})"
+                            else -> "رد ${r.code} · " + r.body.replace("\n", " ").take(60)
+                        }
+                        runOnUiThread {
+                            conns.setLastNote(conn.id, line)
+                            redraw()
+                            speedLabel.text = line.take(80)
+                        }
+                    }.start()
+                }
+
+                fun askKey() {
+                    val field = EditText(this)
+                    field.hint = "المفتاح بتاع ${c.name}"
+                    field.setTextColor(ink)
+                    field.textSize = 13f
+                    field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    field.setPadding(dp(12), dp(8), dp(12), dp(8))
+                    AlertDialog.Builder(this)
+                        .setTitle(c.name)
+                        .setView(field)
+                        .setPositiveButton("احفظ واختبر") { _, _ ->
+                            val k = field.text.toString().trim()
+                            if (k.isEmpty()) { speedLabel.text = "المفتاح فاضي"; return@setPositiveButton }
+                            secrets.put(c.id, k)
+                            testNow(c, k)
+                        }
+                        .setNegativeButton("لأ", null)
+                        .show()
+                }
+
+                test.setOnClickListener {
+                    if (secrets.has(c.id)) {
+                        val k = secrets.get(c.id)
+                        if (k != null) testNow(c, k) else askKey()
+                    } else askKey()
+                }
+
+                drop.setOnClickListener {
+                    AlertDialog.Builder(this)
+                        .setMessage("تفصل ${c.name}؟ المفتاح هيتشال من التليفون.")
+                        .setPositiveButton("افصل") { _, _ ->
+                            secrets.remove(c.id)
+                            if (drop.text == "احذف") conns.remove(c.id)
+                            conns.setLastNote(c.id, null)
+                            redraw()
+                        }
+                        .setNegativeButton("لأ", null)
+                        .show()
+                }
+            }
+
+            val add = TextView(this)
+            add.text = "+ أضف خدمة"
+            add.setTextColor(accent)
+            add.textSize = 13f
+            add.setPadding(dp(4), dp(10), dp(4), dp(10))
+            add.setOnClickListener { addConnDialog(conns) { redraw() } }
+            holder.addView(add)
+        }
+        redraw()
+    }
+
+    /** Adding a service: a name, how the key travels, the address, then the key. */
+    private fun addConnDialog(conns: Connections, done: () -> Unit) {
+        val box = LinearLayout(this)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(16), dp(4))
+
+        fun field(hint: String): EditText {
+            val e = EditText(this)
+            e.hint = hint
+            e.setTextColor(ink)
+            e.textSize = 13f
+            e.setPadding(dp(12), dp(8), dp(12), dp(8))
+            box.addView(e)
+            return e
+        }
+
+        val name = field("الاسم زي ما تحب تشوفه")
+        val url = field("عنوان الخدمة (https://…)")
+        val keyName = field("اسم الهيدر أو السؤال (سيبه فاضي لو Authorization)")
+
+        val kinds = arrayOf("Bearer Authorization", "هيدر باسمه", "سؤال في العنوان")
+        val kindVals = arrayOf("bearer", "header", "query")
+        var kind = 0
+        val pick = TextView(this)
+        pick.setTextColor(accent)
+        pick.textSize = 13f
+        pick.setPadding(dp(12), dp(10), dp(12), dp(10))
+        pick.text = "المفتاح بيتحط في: " + kinds[0]
+        pick.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setItems(kinds) { _, which -> kind = which; pick.text = "المفتاح بيتحط في: " + kinds[which] }
+                .show()
+        }
+        box.addView(pick)
+
+        AlertDialog.Builder(this)
+            .setTitle("خدمة جديدة")
+            .setView(box)
+            .setPositiveButton("أضف") { _, _ ->
+                val n = name.text.toString().trim()
+                val u = url.text.toString().trim()
+                if (n.isEmpty() || !u.startsWith("https://")) {
+                    speedLabel.text = "محتاج اسم وعنوان يبدأ بـ https://"
+                    return@setPositiveButton
+                }
+                val id = "c" + System.currentTimeMillis().toString().takeLast(9)
+                conns.add(Connections.Conn(id, n, kindVals[kind], u, keyName.text.toString().trim()))
+                done()
+                speedLabel.text = "ضفت $n — دوس اربط وحط المفتاح"
+            }
+            .setNegativeButton("لأ", null)
+            .show()
     }
 
     /**
