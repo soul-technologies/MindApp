@@ -85,6 +85,27 @@ class MainActivity : Activity() {
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
 
+    /**
+     * Every llama call goes through this one lock. The native side keeps process-global handles,
+     * so a reload, a sampler change or a free that overlaps a live generation would free memory
+     * the worker is still reading. One lock, and a reload that refuses while it is busy.
+     */
+    private val engineLock = Any()
+    @Volatile private var engineLoading = false
+
+    /** Survives a restart, so the next launch can say which stage died even on a native kill. */
+    private fun stage(mark: String?) {
+        try {
+            val f = File(filesDir, "stage.txt")
+            if (mark == null) { if (f.exists()) f.delete() } else f.writeText(mark)
+        } catch (e: Throwable) { }
+    }
+
+    private fun lastStage(): String? = try {
+        val f = File(filesDir, "stage.txt")
+        if (f.exists()) f.readText().trim().ifBlank { null } else null
+    } catch (e: Throwable) { null }
+
     /** Where a crash is written so it can be read and copied instead of described. */
     private fun crashFile(): File {
         val dir = File(android.os.Environment.getExternalStorageDirectory(), "SoulMind")
@@ -114,8 +135,26 @@ class MainActivity : Activity() {
         }
     }
 
+    /**
+     * Shows what the last run died on, once. A native kill never reaches the Kotlin handler, but the
+     * stage marker it left behind still says where it was, which is the part that narrows it down.
+     */
+    private fun showLastStage() {
+        val st = lastStage() ?: return
+        stage(null)
+        val tv = TextView(this)
+        tv.text = "المرة اللي فاتت التطبيق قفل وهو في: $st"
+        tv.setTextColor(dim)
+        tv.textSize = 11f
+        tv.setTextIsSelectable(true)
+        tv.setPadding(dp(10), dp(8), dp(10), dp(8))
+        tv.background = round(Color.parseColor("#1B1D20"), 10)
+        chat.addView(tv)
+    }
+
     /** Shows the previous crash once, then keeps it as crash.last.txt for later. */
     private fun showLastCrash() {
+        showLastStage()
         val f = crashFile()
         if (!f.exists()) return
         val text = try { f.readText() } catch (e: Throwable) { "" }
@@ -1658,18 +1697,30 @@ class MainActivity : Activity() {
     }
 
     private fun loadModel() {
+        if (generating) { speedLabel.text = "مش هحمّل الموديل وانا برد — استنى الرد يخلص"; return }
+        if (engineLoading) { speedLabel.text = "الموديل بيتحمّل خلاص"; return }
+        engineLoading = true
         modelLabel.text = "بحمل العقل…"
         modelReady = false
         setDot(false)
+        // Snapshot the settings for this load: a turn must not read knobs that changed under it.
+        val ctx = nCtx
+        val threads = nThreads
         Thread {
-            val err = Engine.nativeLoad(modelFile.absolutePath, nCtx, nThreads)
+            val err = synchronized(engineLock) {
+                stage("تحميل الموديل")
+                Engine.nativeLoad(modelFile.absolutePath, ctx, threads)
+            }
             runOnUiThread {
+                engineLoading = false
                 if (err == null) {
                     applySampler()
                     modelReady = true
                     setDot(true)
-                    modelLabel.text = "جاهز · ${nThreads} أنوية"
+                    stage(null)
+                    modelLabel.text = "جاهز · $threads أنوية"
                 } else {
+                    stage(null)
                     modelLabel.text = "الموديل مشتغلش"
                 }
             }
@@ -1679,11 +1730,11 @@ class MainActivity : Activity() {
     /** Pushes every sampling knob into the native side; safe to call while a model is loaded. */
     private fun applySampler() {
         try {
-            Engine.nativeSampler(
+            synchronized(engineLock) { Engine.nativeSampler(
                 tuning.temp, tuning.topK, tuning.topP, tuning.minP,
                 tuning.penaltyLastN, tuning.repeat, tuning.freq, tuning.present,
                 tuning.dryMult, tuning.dryBase, tuning.dryAllowed, tuning.dryLastN
-            )
+            ) }
         } catch (e: Throwable) {
             speedLabel.text = "مشكلة في الإعدادات"
         }
@@ -2108,25 +2159,33 @@ class MainActivity : Activity() {
         action.text = "قف"
         startForegroundWork()
 
-        var prompt = buildPrompt()
+        // The saved conversation is never trimmed. Only what is sent to the model is, and only
+        // for this turn: his chats stay whole no matter how long they get.
         val budget = nCtx - maxNew - 32
+        var skip = 0
+        val turnTemp = tuning.temp
+        val turnTopK = tuning.topK
+        val turnTopP = tuning.topP
+        val turnRepeat = tuning.repeat
+        stage("توليد الرد")
+        var prompt = buildPrompt(skip)
         var promptTokens = Engine.nativeCount(prompt)
-        var dropped = 0
-        while (current.msgs.size > 2 && promptTokens > budget) {
-            current.msgs.removeAt(0)
-            dropped++
-            prompt = buildPrompt()
+        while (current.msgs.size - skip > 2 && promptTokens > budget) {
+            skip++
+            prompt = buildPrompt(skip)
             promptTokens = Engine.nativeCount(prompt)
         }
-        if (dropped > 0) {
-            saveConv()
-            chat.addView(noteLine("اتشالوا $dropped رسالة قديمة من المحادثة، عشان الرد الجديد يلاقي مكان في السياق."), chat.childCount - 1)
+        if (skip > 0) {
+            chat.addView(noteLine("الرد ده شاف آخر ${current.msgs.size - skip} رسالة بس، عشان السياق. المحادثة كلها محفوظة زي ما هي."), chat.childCount - 1)
         }
         if (promptTokens > 0) speedLabel.text = "بجهز الرد… $promptTokens توكن"
 
         Thread {
             val t0 = System.currentTimeMillis()
-            val nPrompt = Engine.nativePrompt(prompt)
+            val nPrompt = synchronized(engineLock) {
+                stage("بناء الرسالة للموديل")
+                Engine.nativePrompt(prompt)
+            }
             if (nPrompt < 0) {
                 runOnUiThread { finish("فشل تجهيز الرسالة") }
                 return@Thread
@@ -2139,7 +2198,9 @@ class MainActivity : Activity() {
             var full = ""
             var empties = 0
             while (count < maxNew && !stopRequested) {
-                val piece = Engine.nativeNext(0.7f, 20, 0.8f, 1.1f) ?: break
+                val piece = synchronized(engineLock) {
+                    Engine.nativeNext(turnTemp, turnTopK, turnTopP, turnRepeat)
+                } ?: break
                 if (piece.isEmpty()) {
                     empties++
                     if (empties > 40) break
@@ -2451,7 +2512,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun buildPrompt(): String {
+    private fun buildPrompt(skip: Int = 0): String {
         val sb = StringBuilder()
         val mem = memoryText()
         var sys = if (mem.isEmpty()) systemLine() else systemLine() + "\n\n" + mem
@@ -2462,7 +2523,7 @@ class MainActivity : Activity() {
             sb.append("<|im_start|>user\n").append(e.first).append("<|im_end|>\n")
             sb.append("<|im_start|>assistant\n").append(think()).append(e.second).append("<|im_end|>\n")
         }
-        for (m in historyForPrompt()) {
+        for (m in historyForPrompt(skip)) {
             when (m.role) {
                 "user" -> sb.append("<|im_start|>user\n").append(m.text).append("<|im_end|>\n")
                 "tool" -> sb.append("<|im_start|>user\n<tool_response>\n").append(m.text)
@@ -2480,9 +2541,9 @@ class MainActivity : Activity() {
      * will keep copying itself while that reply is in the prompt, so a reply that says almost
      * the same thing as the one before it is left out. The screen keeps every message.
      */
-    private fun historyForPrompt(): List<Store.Msg> {
+    private fun historyForPrompt(skip: Int = 0): List<Store.Msg> {
         val out = ArrayList<Store.Msg>()
-        for (m in current.msgs) {
+        for (m in current.msgs.drop(skip)) {
             if (m.role == "assistant") {
                 val prev = out.lastOrNull { it.role == "assistant" }
                 if (prev != null && nearSame(prev.text, m.text)) continue
@@ -2525,7 +2586,14 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         stopForegroundWork()
-        try { Engine.nativeFree() } catch (e: Exception) { }
+        // Stop the worker first, give it a moment to finish the token it is on, then free.
+        stopRequested = true
+        val deadline = System.currentTimeMillis() + 2500
+        while (generating && System.currentTimeMillis() < deadline) {
+            try { Thread.sleep(50) } catch (e: InterruptedException) { break }
+        }
+        try { synchronized(engineLock) { Engine.nativeFree() } } catch (e: Exception) { }
         try { voice.close() } catch (e: Exception) { }
+        try { vocaTts.close() } catch (e: Exception) { }
     }
 }
