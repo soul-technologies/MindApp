@@ -20,19 +20,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -e
-          pip install --quiet git-filter-repo
-          printf 'mindmind==>REDACTED\n' > /tmp/replace.txt
-          git filter-repo --force \
-            --invert-paths --path signing/mind.jks \
-            --replace-text /tmp/replace.txt
+          set -o pipefail
+          set -x
+          exec > >(tee -a /tmp/log) 2>&1
+          trap 'rc=$?; sleep 1; { echo "## scrub exit $rc"; echo "```"; tail -c 6000 /tmp/log; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
+          git config user.name "mind-bot"
+          git config user.email "mind-bot@users.noreply.github.com"
+          export FILTER_BRANCH_SQUELCH_WARNING=1
+          git filter-branch --force --prune-empty \
+            --tree-filter 'rm -f signing/mind.jks; for f in $(grep -rl mindmind . 2>/dev/null); do sed -i s/mindmind/REDACTED/g "$f"; done; true' \
+            --tag-name-filter cat -- --all
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin "HEAD:main"
-          git push --force --tags origin || true
+          git push --force origin --all
+          git push --force origin --tags || true
 
       - name: verify
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
         run: |
-          set -e
+          set -o pipefail
           {
             echo "## history"
             if git rev-list --all --objects | grep -q "signing/mind.jks"; then
@@ -40,13 +47,13 @@ jobs:
               exit 1
             fi
             echo "signing/mind.jks is gone from every commit"
-            if git grep -q "mindmind" $(git rev-list --all) -- 2>/dev/null; then
-              echo "password literal still present in history"
+            if git log --all --oneline -S mindmind -- . | grep -q .; then
+              echo "the old password literal is still somewhere in history"
             else
               echo "the old password literal is gone from history"
             fi
-            echo "commits: $(git rev-list --count HEAD)"
-            echo "## secrets"
+            echo "commits now: $(git rev-list --count HEAD)"
+            echo "## secret"
             if [ -n "$SIGNING_KEY_B64" ]; then
               printf '%s' "$SIGNING_KEY_B64" | base64 -d > /tmp/k.p12
               keytool -list -v -keystore /tmp/k.p12 -storepass "$SIGNING_STORE_PASS" 2>/dev/null \
@@ -56,6 +63,3 @@ jobs:
               echo "SIGNING_KEY_B64 missing"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-        env:
-          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
-          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
