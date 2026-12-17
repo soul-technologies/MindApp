@@ -73,39 +73,29 @@ class Tools(private val act: Activity) {
         else -> c.shown
     }
 
-    /** True when this call must ask first. Shell and write always ask unless this exact one was allowed. */
-    fun needsAsk(c: Call): Boolean = when (c.name) {
-        OPEN_APP, READ_FILE -> !allowedOnce(c.name)
-        WRITE_FILE -> !allowedExact("w:" + c.args.optString("path"))
-        HTTP -> !allowedExact(exactKey(c))
-        WEB_OPEN, WEB_FETCH -> !allowedExact(exactKey(c))
-        RUN_SHELL -> {
-            val cmd = c.args.optString("command")
-            val writes = cmd.contains(">") || cmd.contains("rm ") || cmd.contains("mv ") ||
-                         cmd.contains("cp ") || cmd.contains("mkdir") || cmd.contains("dd ") ||
-                         cmd.contains("chmod") || cmd.contains("touch ")
-            if (writes) true else !allowedExact("s:" + cmd)
-        }
-        else -> true
-    }
+    /**
+     * Every tool call asks, every time.
+     *
+     * There used to be stored grants ("allow once" per tool, "allow always" per command or path).
+     * Both were wrong: a per-tool flag let one approval cover a different file or app later, and it
+     * survived a restart. An approval now belongs to the one call in front of him and dies with it.
+     */
+    fun needsAsk(c: Call): Boolean = true
 
     /** Whether the card offers "allow this always" (only for an exact command or an exact path). */
-    fun canAlways(c: Call): Boolean =
-        c.name == RUN_SHELL || c.name == WRITE_FILE || c.name == HTTP || c.name == WEB_FETCH
+    /** Nothing can be pre-approved: there is no "always" to offer. */
+    fun canAlways(c: Call): Boolean = false
 
-    private fun allowedOnce(id: String): Boolean = prefs.getBoolean("once_$id", false)
-    fun allowOnce(id: String) { prefs.edit().putBoolean("once_$id", true).apply() }
+    /** Kept so old grants are cleared from phones that still have them; nothing writes these now. */
     fun resetOnce() {
         val e = prefs.edit()
-        for (k in prefs.all.keys) if (k.startsWith("once_")) e.remove(k)
+        for (k in prefs.all.keys) if (k.startsWith("once_") || k == "always") e.remove(k)
         e.apply()
     }
 
-    private fun allowedExact(key: String): Boolean = prefs.getStringSet("always", emptySet())?.contains(key) == true
-    fun allowExact(key: String) {
-        val s = HashSet(prefs.getStringSet("always", emptySet()) ?: emptySet())
-        s.add(key); prefs.edit().putStringSet("always", s).apply()
-    }
+    /** Always false: the persisted allow-list is no longer honoured anywhere. */
+    private fun allowedExact(key: String): Boolean = false
+    fun allowExact(key: String) { /* no stored grants any more */ }
     fun exactKey(c: Call): String = when (c.name) {
         RUN_SHELL -> "s:" + c.args.optString("command")
         HTTP -> "h:" + c.args.optString("conn") + ":" + c.args.optString("path") + ":" + c.args.optString("query")
@@ -122,8 +112,12 @@ class Tools(private val act: Activity) {
     fun foreground(): Boolean {
         val pm = act.getSystemService(Context.POWER_SERVICE) as PowerManager
         if (!pm.isInteractive) return false
-        return !act.isFinishing && !act.isDestroyed
+        if (act.isFinishing || act.isDestroyed) return false
+        return resumed
     }
+
+    /** Set by the activity: a tool never runs while the app is behind another app. */
+    var resumed: Boolean = false
 
     fun log(c: Call, answer: String, result: String) {
         val ts = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date())
@@ -523,19 +517,33 @@ class Tools(private val act: Activity) {
         return o.toString()
     }
 
-    /** Finds the first tool call in a model answer, or null. */
+    /**
+     * Finds the first complete tool call in a model answer, or null.
+     *
+     * A half-written call is not a call: without the closing tag there is nothing to parse yet, and
+     * every index is computed inside the try, because a truncated model answer used to throw on the
+     * main thread and take the app with it.
+     */
     fun parse(answer: String): Call? {
-        val i = answer.indexOf("<tool_call>")
-        if (i < 0) return null
-        val j = answer.indexOf("</tool_call>", i)
-        val body = if (j > i) answer.substring(i + 11, j) else answer.substring(i + 11)
-        val json = body.substring(body.indexOf('{'), body.lastIndexOf('}') + 1)
         return try {
-            val o = JSONObject(json)
+            val open = "<tool_call>"
+            val close = "</tool_call>"
+            val i = answer.indexOf(open)
+            if (i < 0) return null
+            val j = answer.indexOf(close, i)
+            if (j < i) return null
+            val body = answer.substring(i + open.length, j)
+            val a = body.indexOf('{')
+            val b = body.lastIndexOf('}')
+            if (a < 0 || b <= a || b - a > 8000) return null
+            val o = JSONObject(body.substring(a, b + 1))
             val name = o.optString("name")
+            if (name !in LABELS) return null
             val args = o.optJSONObject("arguments") ?: JSONObject()
-            if (name !in LABELS) null else Call(name, args, describe0(name, args))
-        } catch (e: Exception) { null }
+            Call(name, args, describe0(name, args))
+        } catch (t: Throwable) {
+            null
+        }
     }
 
     private fun describe0(name: String, args: JSONObject): String = when (name) {
