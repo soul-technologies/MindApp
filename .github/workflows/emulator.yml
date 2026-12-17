@@ -32,6 +32,12 @@ jobs:
       - name: llama.cpp
         run: git clone --depth 1 --branch b9000 https://github.com/ggml-org/llama.cpp app/src/main/cpp/llama.cpp
 
+      - name: sherpa aar
+        run: |
+          mkdir -p app/libs
+          curl -sSL -o app/libs/sherpa-onnx-2.0.4.aar https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          ls -l app/libs
+
       - name: sdk
         run: |
           set -x
