@@ -1096,8 +1096,37 @@ class MainActivity : Activity() {
         tv.setTextColor(ink)
         tv.textSize = 15f
         tv.setTextIsSelectable(false)
-        tv.setPadding(dp(14), dp(10), dp(14), dp(10))
-        tv.background = round(if (fromUser) bubbleUser else bubbleModel)
+        tv.setPadding(0, 0, 0, 0)
+        tv.background = null
+        // The quote lives inside the bubble it belongs to, so it cannot read as belonging to the
+        // message above it. One rounded shape, the quote inset at the top.
+        val bubble = LinearLayout(this)
+        bubble.orientation = LinearLayout.VERTICAL
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10))
+        bubble.background = round(if (fromUser) bubbleUser else bubbleModel)
+        if (!quote.isNullOrBlank()) {
+            val qRow = LinearLayout(this)
+            qRow.orientation = LinearLayout.HORIZONTAL
+            qRow.background = round(Color.parseColor("#1B1D20"), 8)
+            val bar = View(this)
+            bar.setBackgroundColor(accent)
+            qRow.addView(bar, LinearLayout.LayoutParams(dp(3), ViewGroup.LayoutParams.MATCH_PARENT))
+            val q = TextView(this)
+            q.text = quote
+            q.setTextColor(dim)
+            q.textSize = 12f
+            q.maxLines = 2
+            q.ellipsize = TextUtils.TruncateAt.END
+            q.setPadding(dp(9), dp(6), dp(9), dp(6))
+            qRow.addView(q, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            qRow.setOnClickListener { jumpToQuote(quote) }
+            bubble.addView(qRow, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) })
+        }
+        bubble.addView(tv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         lp.gravity = if (fromUser) Gravity.END else Gravity.START
         lp.topMargin = dp(8)
@@ -1105,12 +1134,13 @@ class MainActivity : Activity() {
         row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.BOTTOM
         if (fromUser) {
-            row.addView(tv)
+            row.addView(bubble)
         } else {
-            row.addView(tv, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(bubble, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             val sp = TextView(this)
             sp.textSize = 12f
-            sp.setPadding(dp(8), dp(6), dp(2), dp(4))
+            sp.setPadding(dp(9), dp(5), dp(9), dp(5))
+            sp.background = round(Color.parseColor("#1E2125"), 9)
             sp.setOnClickListener {
                 if (sp === speakingCtl) voice.stop() else speak(tv.text.toString(), sp)
             }
@@ -1120,20 +1150,6 @@ class MainActivity : Activity() {
         }
         val holder = LinearLayout(this)
         holder.orientation = LinearLayout.VERTICAL
-        if (!quote.isNullOrBlank()) {
-            val q = TextView(this)
-            q.text = quote
-            q.setTextColor(dim)
-            q.textSize = 12f
-            q.maxLines = 2
-            q.ellipsize = TextUtils.TruncateAt.END
-            q.setPadding(dp(10), dp(6), dp(10), dp(6))
-            q.background = round(Color.parseColor("#202024"), 10)
-            q.setOnClickListener { jumpToQuote(quote) }
-            holder.addView(q, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(2) })
-        }
         holder.addView(row)
         chat.addView(holder, lp)
         if (msgIndex >= 0) bubbleOf[msgIndex] = tv
@@ -1254,26 +1270,75 @@ class MainActivity : Activity() {
 
     /** Long-press on a bubble: remove the message from the conversation and from what the model sees. */
     /** Long-press on any message: copy, reply, delete, or select part of the text. */
+    /**
+     * The long-press sheet, as a card over the dimmed chat rather than a system dialog: نسخ، رد،
+     * اسمع الرد تاني، اختار جزء من النص، حذف (in red), then إلغاء.
+     */
     private fun messageSheet(index: Int) {
         if (index < 0 || index >= current.msgs.size) return
         val msg = current.msgs[index]
-        val items = arrayOf("نسخ", "رد", "حذف", "اختار جزء من النص")
-        AlertDialog.Builder(this)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> copyMessage(msg.text)
-                    1 -> startReply(msg.text)
-                    2 -> askDelete(index)
-                    3 -> {
-                        // Selection is off by default so a long press opens this sheet; here he asks for it.
-                        val tv = bubbleViewAt(index)
-                        tv?.setTextIsSelectable(true)
-                        tv?.requestFocus()
-                        speedLabel.text = "دوس مطوّل على الكلام عشان تحدد جزء"
-                    }
-                }
-            }
-            .show()
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(Color.parseColor("#6B040506"))
+        overlay.isClickable = true
+        overlay.setOnClickListener { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+
+        fun close() { (overlay.parent as? ViewGroup)?.removeView(overlay) }
+
+        fun row(text: String, color: Int, onTap: () -> Unit): TextView {
+            val t = TextView(this)
+            t.text = text
+            t.setTextColor(color)
+            t.textSize = 15f
+            t.setPadding(dp(18), dp(15), dp(18), dp(15))
+            t.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            t.setOnClickListener { close(); onTap() }
+            return t
+        }
+
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        card.background = round(Color.parseColor("#1C1F23"), 18)
+        card.addView(row("نسخ", ink) { copyMessage(msg.text) })
+        card.addView(row("رد", ink) { startReply(msg.text) })
+        if (msg.role != "user") {
+            card.addView(row("اسمع الرد تاني", ink) { speak(msg.text) })
+        }
+        card.addView(row("اختار جزء من النص", ink) {
+            // Selection is off by default so a long press opens this sheet; here he asks for it.
+            val tv = bubbleViewAt(index)
+            tv?.setTextIsSelectable(true)
+            tv?.requestFocus()
+            speedLabel.text = "دوس مطوّل على الكلام عشان تحدد جزء"
+        })
+        card.addView(row("حذف", Color.parseColor("#E3705F")) { askDelete(index) })
+
+        val cancel = TextView(this)
+        cancel.text = "إلغاء"
+        cancel.setTextColor(dim)
+        cancel.textSize = 15f
+        cancel.gravity = Gravity.CENTER
+        cancel.setPadding(dp(18), dp(15), dp(18), dp(15))
+        cancel.background = round(Color.parseColor("#1C1F23"), 18)
+        cancel.setOnClickListener { close() }
+
+        val stack = LinearLayout(this)
+        stack.orientation = LinearLayout.VERTICAL
+        stack.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        stack.addView(card, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        stack.addView(cancel, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(8) })
+
+        overlay.addView(stack, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            gravity = Gravity.BOTTOM
+            setMargins(dp(8), dp(8), dp(8), dp(8))
+        })
+        addContentView(overlay, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
     private fun copyMessage(text: String) {
