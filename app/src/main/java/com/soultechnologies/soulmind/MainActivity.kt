@@ -445,17 +445,65 @@ class MainActivity : Activity() {
         root.setBackgroundColor(bgPage)
 
         val scroll = ScrollView(this)
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        col.setPadding(dp(16), dp(16), dp(16), dp(24))
-        col.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        fun newCol(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(24))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val colVoice = newCol()
+        val colReply = newCol()
+        val colModel = newCol()
+        val colConn = newCol()
+        val tabCols = listOf(colVoice, colReply, colModel, colConn)
+        val tabPrefs = getSharedPreferences("ui", MODE_PRIVATE)
+        var settingsTab = tabPrefs.getInt("settings_tab", 0).coerceIn(0, tabCols.size - 1)
+        var col = tabCols[settingsTab]
 
+        val head = LinearLayout(this)
+        head.orientation = LinearLayout.VERTICAL
+        head.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        head.setPadding(dp(16), dp(16), dp(16), 0)
         val title = TextView(this)
         title.text = "الإعدادات"
         title.setTextColor(ink)
         title.textSize = 20f
         title.setTypeface(null, Typeface.BOLD)
-        col.addView(title)
+        head.addView(title)
+
+        val tabRow = LinearLayout(this)
+        tabRow.orientation = LinearLayout.HORIZONTAL
+        tabRow.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        tabRow.setPadding(0, dp(10), 0, dp(4))
+        val tabViews = ArrayList<TextView>()
+        for (nm in listOf("صوت", "رد", "موديل", "توصيلات")) {
+            val t = TextView(this)
+            t.text = nm
+            t.textSize = 14f
+            t.setPadding(dp(12), dp(7), dp(12), dp(7))
+            val tlp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            tlp.marginEnd = dp(6)
+            tabRow.addView(t, tlp)
+            tabViews.add(t)
+        }
+        head.addView(tabRow)
+
+        val body = FrameLayout(this)
+        for (c in tabCols) body.addView(c, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
+
+        fun showTab(i: Int) {
+            settingsTab = i
+            tabPrefs.edit().putInt("settings_tab", i).apply()
+            for (k in tabCols.indices) {
+                tabCols[k].visibility = if (k == i) View.VISIBLE else View.GONE
+                tabViews[k].setTextColor(if (k == i) accent else dim)
+                tabViews[k].setTypeface(null, if (k == i) Typeface.BOLD else Typeface.NORMAL)
+            }
+            scroll.scrollTo(0, 0)
+        }
+        for (k in tabViews.indices) tabViews[k].setOnClickListener { showTab(k) }
+        showTab(settingsTab)
 
         col.addView(sectionLabel("سطر النظام عند رسالة عربية"))
         val arField = settingsField(lineArabic())
@@ -501,6 +549,7 @@ class MainActivity : Activity() {
         }
         col.addView(enReset)
 
+        col = colReply
         col.addView(sectionLabel("أمثلة الرد عند رسالة عربية"))
         val noteAr = TextView(this)
         noteAr.text = "كل مثال سطرين: كلامك في سطر، والرد في السطر اللي بعده، وبينهم سطر فاضي. سيبه فاضي لو مش عايز أمثلة."
@@ -559,12 +608,14 @@ class MainActivity : Activity() {
         }
         col.addView(resetEn)
 
+        col = colModel
         col.addView(sectionLabel("الموديل"))
         col.addView(infoRow("الملف", modelFile.name))
         col.addView(noteLine("السياق ده أكبر ذاكرة للمحادثة على تليفون ٤ جيجا. أكبر منه يهنج، وأصغر منه تنسى أسرع."))
         col.addView(noteLine("القراءة بتاخد أنوية أقل من الكتابة، عشان الشاشة تفضل سريعة وإنت بتكتب. لو التطبيق سخن، قلّل الأنوية."))
         col.addView(infoRow("تكلفة كل رسالة", promptCostText()))
 
+        col = colReply
         col.addView(sectionLabel("الذاكرة — حقائق بتتقال في أول كل محادثة جديدة"))
         val memField = settingsField(memoryText())
         memField.minLines = 3
@@ -669,6 +720,7 @@ class MainActivity : Activity() {
         mem.setPadding(dp(4), dp(4), dp(4), dp(16))
         col.addView(mem)
 
+        col = colConn
         col.addView(sectionLabel("توصيل خدمات"))
         col.addView(noteLine("المفاتيح بتتخزن مشفّرة جوه التليفون، ومش بتظهر تاني بعد ما تحفظها."))
         connRow(col, "github", "GitHub", "توكن شخصي (يبدأ بـ ghp_)")
@@ -833,10 +885,21 @@ class MainActivity : Activity() {
         close.isAllCaps = false
         close.setTextColor(Color.WHITE)
         close.background = round(accent, 20)
-        col.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        scroll.addView(col, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val foot = LinearLayout(this)
+        foot.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        foot.setPadding(dp(16), dp(6), dp(16), dp(12))
+        foot.addView(close, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val page = LinearLayout(this)
+        page.orientation = LinearLayout.VERTICAL
+        page.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        page.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        page.addView(foot, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        scroll.addView(body, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         addContentView(root, lp)
         close.setOnClickListener { (root.parent as? ViewGroup)?.removeView(root) }
