@@ -84,6 +84,52 @@ class MainActivity : Activity() {
     private var turnQuote: String? = null
 
     private val modelFile: File by lazy { File(filesDir, "model.gguf") }
+
+    /** Where a crash is written so it can be read and copied instead of described. */
+    private fun crashFile(): File {
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "SoulMind")
+        return try {
+            if (!dir.isDirectory) dir.mkdirs()
+            val f = File(dir, "crash.txt")
+            if (dir.isDirectory && dir.canWrite()) f else File(filesDir, "crash.txt")
+        } catch (e: Throwable) {
+            File(filesDir, "crash.txt")
+        }
+    }
+
+    /**
+     * Last chance: if anything kills the app, the trace lands in the SoulMind folder, and the next
+     * launch shows it as a selectable bubble so it can be read and copied rather than guessed at.
+     */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val sw = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(sw))
+                val head = "SoulMind crash\n" + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + "\n\n"
+                crashFile().writeText(head + sw.toString().take(20000))
+            } catch (t: Throwable) { }
+            if (previous != null) previous.uncaughtException(thread, error) else android.os.Process.killProcess(android.os.Process.myPid())
+        }
+    }
+
+    /** Shows the previous crash once, then keeps it as crash.last.txt for later. */
+    private fun showLastCrash() {
+        val f = crashFile()
+        if (!f.exists()) return
+        val text = try { f.readText() } catch (e: Throwable) { "" }
+        try { f.renameTo(File(f.parentFile, "crash.last.txt")) } catch (e: Throwable) { }
+        if (text.isBlank()) return
+        val tv = TextView(this)
+        tv.text = "آخر مرة التطبيق قفل:\n" + text.take(1800)
+        tv.setTextColor(dim)
+        tv.textSize = 11f
+        tv.setTextIsSelectable(true)
+        tv.setPadding(dp(10), dp(8), dp(10), dp(8))
+        tv.background = round(Color.parseColor("#1B1D20"), 10)
+        chat.addView(tv)
+    }
     private val tuning by lazy { Tuning(getSharedPreferences("tune", MODE_PRIVATE)) }
     private val nCtx get() = tuning.ctx
     private val maxNew get() = tuning.maxNew
@@ -91,6 +137,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        installCrashHandler()
         Engine.nativeInit()
         store = Store(filesDir)
         voice = Voice(filesDir)
@@ -114,6 +161,7 @@ class MainActivity : Activity() {
         firstRunStorage()
         probeSystemTts()
         if (modelFile.exists()) loadModel() else askForModel()
+        showLastCrash()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
@@ -304,7 +352,7 @@ class MainActivity : Activity() {
         // drawer
         drawer = buildDrawer()
         val dlp = FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT)
-        dlp.gravity = Gravity.LEFT
+        dlp.gravity = Gravity.RIGHT
         drawer.layoutParams = dlp
         root.addView(drawer)
         drawer.post { drawer.translationX = -drawer.width.toFloat() }
@@ -1168,8 +1216,14 @@ class MainActivity : Activity() {
 
     private fun paintSpeakBtn() {
         if (!::speakBtn.isInitialized) return
-        if (voiceEngine() != "system" && !voice.modelsPresent()) {
-            speakBtn.text = "الصوت مش منزّل"
+        val engine = voiceEngine()
+        val ready = when (engine) {
+            "system" -> true
+            "voca" -> vocaTts.modelsPresent()
+            else -> voice.modelsPresent()
+        }
+        if (!ready) {
+            speakBtn.text = if (engine == "voca") "موديل تايني فوكا مش منزّل" else "الصوت مش منزّل"
             speakBtn.setTextColor(dim)
             return
         }
@@ -2012,7 +2066,7 @@ class MainActivity : Activity() {
         parent.removeView(drawer)
         drawer = buildDrawer()
         val dlp = FrameLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT)
-        dlp.gravity = Gravity.LEFT
+        dlp.gravity = Gravity.RIGHT
         drawer.layoutParams = dlp
         parent.addView(drawer, idx)
         drawer.translationX = shift
