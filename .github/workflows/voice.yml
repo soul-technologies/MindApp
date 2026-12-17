@@ -131,6 +131,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
+      - name: upload apk artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: soulmind-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
       - name: publish
         if: ${{ github.event.inputs.publish_release == 'true' }}
         env:
