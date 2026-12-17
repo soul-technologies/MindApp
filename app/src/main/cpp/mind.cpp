@@ -413,6 +413,9 @@ Java_com_soultechnologies_soulmind_Engine_nativeIpa(JNIEnv * env, jobject, jstri
 // mismatched runtime is an error string instead of a load failure.
 #include "ort/onnxruntime_c_api.h"
 
+// OrtGetApiBase has a fixed signature; the header does not name it, so name it here.
+typedef const OrtApiBase *(ORT_API_CALL *OrtGetApiBaseFn)(void);
+
 namespace {
 const OrtApi * ort = nullptr;
 OrtEnv * ort_env = nullptr;
@@ -425,7 +428,7 @@ bool ort_start() {
     if (ort != nullptr && ort_session != nullptr) return true;
     void * h = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_GLOBAL);
     if (h == nullptr) { ort_error = std::string("dlopen: ") + dlerror(); return false; }
-    auto get_base = (OrtGetApiBaseFn *) dlsym(h, "OrtGetApiBase");
+    auto get_base = (OrtGetApiBaseFn) dlsym(h, "OrtGetApiBase");
     if (get_base == nullptr) { ort_error = "OrtGetApiBase missing"; return false; }
     const OrtApiBase * base = get_base();
     ort = base->GetApi(ORT_API_VERSION);
@@ -452,7 +455,7 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_soultechnologies_soulmind_Engine_nativeVocaVersion(JNIEnv * env, jobject) {
     void * h = dlopen("libonnxruntime.so", RTLD_NOW | RTLD_GLOBAL);
     if (h == nullptr) return env->NewStringUTF("");
-    auto get_base = (OrtGetApiBaseFn *) dlsym(h, "OrtGetApiBase");
+    auto get_base = (OrtGetApiBaseFn) dlsym(h, "OrtGetApiBase");
     if (get_base == nullptr) return env->NewStringUTF("");
     const OrtApiBase * base = get_base();
     return env->NewStringUTF(base->GetVersionString());
