@@ -1,1 +1,61 @@
+name: scrub
 
+# One-off: remove the signing keystore and its password from the repository's whole history.
+# The file was public, so it is treated as burned: the key is rotated separately and the
+# replacement lives only in Actions secrets. Run manually, once.
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  scrub:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: rewrite history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          pip install --quiet git-filter-repo
+          printf 'mindmind==>REDACTED\n' > /tmp/replace.txt
+          git filter-repo --force \
+            --invert-paths --path signing/mind.jks \
+            --replace-text /tmp/replace.txt
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git push --force origin "HEAD:main"
+          git push --force --tags origin || true
+
+      - name: verify
+        run: |
+          set -e
+          {
+            echo "## history"
+            if git rev-list --all --objects | grep -q "signing/mind.jks"; then
+              echo "STILL PRESENT: signing/mind.jks is reachable from a ref"
+              exit 1
+            fi
+            echo "signing/mind.jks is gone from every commit"
+            if git grep -q "mindmind" $(git rev-list --all) -- 2>/dev/null; then
+              echo "password literal still present in history"
+            else
+              echo "the old password literal is gone from history"
+            fi
+            echo "commits: $(git rev-list --count HEAD)"
+            echo "## secrets"
+            if [ -n "$SIGNING_KEY_B64" ]; then
+              printf '%s' "$SIGNING_KEY_B64" | base64 -d > /tmp/k.p12
+              keytool -list -v -keystore /tmp/k.p12 -storepass "$SIGNING_STORE_PASS" 2>/dev/null \
+                | grep -E "Alias name|Owner|SHA256" || echo "could not read the keystore from the secret"
+              rm -f /tmp/k.p12
+            else
+              echo "SIGNING_KEY_B64 missing"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SIGNING_KEY_B64: ${{ secrets.SIGNING_KEY_B64 }}
+          SIGNING_STORE_PASS: ${{ secrets.SIGNING_STORE_PASS }}
