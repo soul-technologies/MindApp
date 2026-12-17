@@ -36,14 +36,14 @@ import java.util.Locale
 
 class MainActivity : Activity() {
 
-    private val bgPage = Color.parseColor("#0B0B0C")
+    private val bgPage = Color.parseColor("#0F1012")
     private val bgHeader = Color.parseColor("#121214")
-    private val bubbleUser = Color.parseColor("#2A2114")
+    private val bubbleUser = Color.parseColor("#2A2118")
     private val bubbleModel = Color.parseColor("#17171A")
     private val ink = Color.parseColor("#F3EFE7")
     private val dim = Color.parseColor("#9A938A")
     private val line = Color.parseColor("#242427")
-    private val accent = Color.parseColor("#F0A73A")
+    private val accent = Color.parseColor("#D9A05B")
 
     private lateinit var store: Store
     private lateinit var current: Store.Conv
