@@ -1,6 +1,11 @@
 name: voice
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish the APK as a GitHub release (true) or only build and test (false)"
+        required: false
+        default: "false"
 permissions:
   contents: write
 concurrency: build
@@ -127,6 +132,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1
       - name: publish
+        if: ${{ github.event.inputs.publish_release == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
