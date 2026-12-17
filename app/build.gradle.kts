@@ -24,12 +24,15 @@ android {
 
     signingConfigs {
         create("release") {
+            // The keystore and its password come from the build environment (GitHub secrets).
+            // They are never committed: a public keystore lets anyone sign an update Android accepts.
             val ks = rootProject.file("signing/mind.jks")
-            if (ks.exists()) {
+            val pass = System.getenv("SIGNING_STORE_PASS")
+            if (ks.exists() && !pass.isNullOrBlank()) {
                 storeFile = ks
-                storePassword = "REDACTED"
-                keyAlias = "mind"
-                keyPassword = "REDACTED"
+                storePassword = pass
+                keyAlias = System.getenv("SIGNING_KEY_ALIAS") ?: "mind"
+                keyPassword = pass
             }
         }
     }
