@@ -234,7 +234,7 @@ class Tools(private val act: Activity) {
                 .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
                 .replace("&quot;", "\"").replace("&#39;", "'")
                 .replace(Regex("[ \t\u00a0]+"), " ")
-                .replace(Regex("\n\s*\n+"), "\n")
+                .replace(Regex("\\n\\s*\\n+"), "\\n")
                 .trim()
             if (text.isEmpty()) "الصفحة مفيهاش نص مقروء (يمكن بتحتاج جافاسكريبت)" else text.take(3000)
         } catch (e: Throwable) {
