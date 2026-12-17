@@ -1,14 +1,9 @@
 package com.soultechnologies.soulmind
 
-import ai.onnxruntime.OnnxTensor
-import ai.onnxruntime.OrtEnvironment
-import ai.onnxruntime.OrtSession
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import java.io.File
-import java.nio.FloatBuffer
-import java.nio.LongBuffer
 
 /**
  * tiny-voca on the phone, end to end: the arz espeak fork phonemises, the Kotlin port repairs the
@@ -29,6 +24,10 @@ class VocaTts(private val dir: File) {
         const val VOICE = 1L
         /** The exact size the publisher ships. A file that is not this size is not the model. */
         const val EXPECTED = 27_285_164L
+        const val MODEL_SHA = "f3099dc042bfb9c66d0f61802c23e11c0f601102c618a751deb3dee4e8716a64"
+        /** The eSpeak data archive we publish, pinned by size and hash. */
+        const val ESPEAK_ZIP_BYTES = 16_659_060L
+        const val ESPEAK_ZIP_SHA = "7e605dc857358eac3b3bc5e1b8b555b703c27a453f773e41d96db8df9279ac5f"
         private const val GAP_MS = 90
     }
 
@@ -38,8 +37,7 @@ class VocaTts(private val dir: File) {
         private set
     @Volatile private var stopFlag = false
 
-    private var env: OrtEnvironment? = null
-    private var session: OrtSession? = null
+    private var loaded = false
 
     fun modelFile(): File = File(dir, MODEL)
 
@@ -105,7 +103,7 @@ class VocaTts(private val dir: File) {
                     }
                 }
                 conn.disconnect()
-                if (got == EXPECTED) {
+                if (got == EXPECTED && sha256(tmp) == MODEL_SHA) {
                     if (!tmp.renameTo(out)) {
                         tmp.copyTo(out, overwrite = true)
                         tmp.delete()
@@ -126,35 +124,141 @@ class VocaTts(private val dir: File) {
         return "مش قادر أنزّل الموديل: $lastError"
     }
 
-    /** Loads espeak and the ONNX session. Returns null on success or a short Arabic reason. */
+    /**
+     * Puts the eSpeak data tree on the phone, once, and only accepts a complete one.
+     *
+     * The APK ships the library but not its data, and without the data eSpeak cannot phonemise a
+     * single word. The archive is ours, its hash is pinned, and it is extracted beside the real
+     * folder and swapped in only after every entry landed.
+     */
+    fun provisionEspeak(baseUrl: String, progress: (Int) -> Unit = {}): String? {
+        if (espeakDataDir() != null) return null
+        val zip = File(dir, "espeak-data.zip.part")
+        val staging = File(dir, "espeak-ng-data.new")
+        try {
+            dir.mkdirs()
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                conn = (java.net.URL(baseUrl.trimEnd('/') + "/espeak-arz-data.zip").openConnection()
+                        as java.net.HttpURLConnection)
+                conn.connectTimeout = 20000
+                conn.readTimeout = 45000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "SoulMind/Android")
+                conn.connect()
+                if (conn.responseCode != 200) return "السيرفر رجّع ${conn.responseCode} على بيانات الصوت"
+                val total = conn.contentLengthLong
+                var got = 0L
+                var lastPct = -1
+                conn.inputStream.use { ins ->
+                    zip.outputStream().use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                            got += n
+                            if (total > 0) {
+                                val pct = (got * 100 / total).toInt()
+                                if (pct != lastPct) { lastPct = pct; progress(pct) }
+                            }
+                        }
+                    }
+                }
+            } finally {
+                try { conn?.disconnect() } catch (e: Exception) { }
+            }
+            if (zip.length() != ESPEAK_ZIP_BYTES) {
+                zip.delete()
+                return "بيانات الصوت نزلت ناقصة (${zip.length()} من $ESPEAK_ZIP_BYTES)"
+            }
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            zip.inputStream().use { ins ->
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = ins.read(buf)
+                    if (n <= 0) break
+                    digest.update(buf, 0, n)
+                }
+            }
+            val sha = digest.digest().joinToString("") { String.format("%02x", it) }
+            if (sha != ESPEAK_ZIP_SHA) {
+                zip.delete()
+                return "بيانات الصوت مش مطابقة للبصمة"
+            }
+            if (staging.exists()) staging.deleteRecursively()
+            staging.mkdirs()
+            var files = 0
+            java.util.zip.ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                while (true) {
+                    val e = zin.nextEntry ?: break
+                    val out = File(staging, e.name)
+                    if (e.isDirectory) { out.mkdirs(); continue }
+                    out.parentFile?.mkdirs()
+                    out.outputStream().use { fos -> zin.copyTo(fos, 64 * 1024) }
+                    files++
+                }
+            }
+            zip.delete()
+            if (files < 5) { staging.deleteRecursively(); return "الملف فاضي — جرّب تاني" }
+            val target = File(dir, "espeak-ng-data")
+            if (target.exists()) target.deleteRecursively()
+            if (!staging.renameTo(target)) {
+                staging.copyRecursively(target, overwrite = true)
+                staging.deleteRecursively()
+            }
+            return if (espeakDataDir() != null) null else "بيانات الصوت ناقصة بعد الفك"
+        } catch (t: Throwable) {
+            try { zip.delete() } catch (e: Exception) { }
+            try { staging.deleteRecursively() } catch (e: Exception) { }
+            return "مش قادر أنزّل بيانات الصوت: " + (t.message ?: t.javaClass.simpleName)
+        }
+    }
+
+    private fun sha256(f: File): String = try {
+        val d = java.security.MessageDigest.getInstance("SHA-256")
+        f.inputStream().use { ins ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = ins.read(buf)
+                if (n <= 0) break
+                d.update(buf, 0, n)
+            }
+        }
+        d.digest().joinToString("") { String.format("%02x", it) }
+    } catch (e: Throwable) { "" }
+
+    /** Loads espeak and the model on the runtime the APK already ships. Null on success. */
     fun prepare(): String? {
         if (ready) return null
-        if (!modelFile().exists()) return "ملف تايني فوكا مش موجود على التليفون"
-        return try {
-            if (!Engine.nativeEspeakInit(espeakDataDir())) return "صوت espeak مش محمّل"
-            val e = OrtEnvironment.getEnvironment()
-            val so = OrtSession.SessionOptions()
-            so.setIntraOpNumThreads(4)
-            session = e.createSession(modelFile().absolutePath, so)
-            env = e
-            ready = true
-            null
-        } catch (t: Throwable) {
-            failed = t.message ?: t.javaClass.simpleName
-            "مش قادر أحمّل الموديل: $failed"
-        }
+        if (!modelsPresent()) return "ملف تايني فوكا مش موجود أو ناقص"
+        val dir = espeakDataDir()
+        if (dir == null) return "بيانات espeak مش موجودة على التليفون"
+        if (!Engine.nativeEspeakInit(dir)) return "espeak مش قادر يقرا بياناته"
+        val err = Engine.nativeVocaLoad(modelFile().absolutePath)
+        if (err != null) { failed = err; return "مش قادر أحمّل الموديل: $err" }
+        loaded = true
+        ready = true
+        return null
     }
 
     /**
      * Where the arz data lives on the phone. The app unpacks it next to the models, and espeak
      * wants the folder that holds its "espeak-ng-data" tree.
      */
-    private fun espeakDataDir(): String {
-        val direct = File(dir, "espeak-ng-data")
-        if (direct.isDirectory) return dir.absolutePath
-        val nested = File(dir, "espeak-arz-data/espeak-ng-data")
-        if (nested.isDirectory) return File(dir, "espeak-arz-data").absolutePath
-        return dir.absolutePath
+    private fun espeakDataDir(): String? {
+        val roots = listOf(
+            File(dir, "espeak-ng-data"),
+            File(dir, "espeak-arz-data/espeak-ng-data")
+        )
+        for (root in roots) {
+            // A real tree has the voice file for arz; anything less is not provisioned.
+            if (File(root, "voices/!v/ar").exists() || File(root, "lang/arz").exists() ||
+                File(root, "voices/arz").exists() || File(root, "phondata").exists()) {
+                return root.parentFile?.absolutePath ?: dir.absolutePath
+            }
+        }
+        return null
     }
 
     /**
@@ -192,42 +296,15 @@ class VocaTts(private val dir: File) {
 
     /** The model's audio for one encoded sentence, at 24 kHz mono. */
     private fun synth(enc: Voca.Encoded, speed: Float): FloatArray? {
-        val e = env ?: return null
-        val s = session ?: return null
-        val n = enc.ids.size.toLong()
-        var tokens: OnnxTensor? = null
-        var stress: OnnxTensor? = null
-        var voice: OnnxTensor? = null
-        var sp: OnnxTensor? = null
-        var result: OrtSession.Result? = null
-        return try {
-            tokens = OnnxTensor.createTensor(e, LongBuffer.wrap(enc.ids.map { it.toLong() }.toLongArray()),
-                longArrayOf(1, n))
-            stress = OnnxTensor.createTensor(e, LongBuffer.wrap(enc.stress.map { it.toLong() }.toLongArray()),
-                longArrayOf(1, n))
-            voice = OnnxTensor.createTensor(e, LongBuffer.wrap(longArrayOf(VOICE)), longArrayOf(1))
-            sp = OnnxTensor.createTensor(e, FloatBuffer.wrap(floatArrayOf(speed)), longArrayOf(1))
-            val feeds = HashMap<String, OnnxTensor>()
-            feeds["tokens"] = tokens
-            feeds["stress"] = stress
-            feeds["voice"] = voice
-            feeds["speed"] = sp
-            result = s.run(feeds)
-            val t = result.get(0) as OnnxTensor
-            val fb = t.floatBuffer
-            val out = FloatArray(fb.remaining())
-            fb.get(out)
-            out
-        } catch (t: Throwable) {
-            failed = t.message ?: t.javaClass.simpleName
-            null
-        } finally {
-            try { result?.close() } catch (e: Exception) { }
-            try { tokens?.close() } catch (e: Exception) { }
-            try { stress?.close() } catch (e: Exception) { }
-            try { voice?.close() } catch (e: Exception) { }
-            try { sp?.close() } catch (e: Exception) { }
+        if (!loaded) return null
+        val tokens = LongArray(enc.ids.size) { enc.ids[it].toLong() }
+        val stress = LongArray(enc.stress.size) { enc.stress[it].toLong() }
+        val out = Engine.nativeVocaRun(tokens, stress, VOICE, speed)
+        if (out == null) {
+            failed = Engine.nativeVocaError()
+            return null
         }
+        return out
     }
 
     /** Speaks on the calling thread; returns when the audio has been played or stopped. */
@@ -282,8 +359,8 @@ class VocaTts(private val dir: File) {
     fun stop() { stopFlag = true }
 
     fun close() {
-        try { session?.close() } catch (e: Exception) { }
-        session = null
+        try { Engine.nativeVocaClose() } catch (e: Throwable) { }
+        loaded = false
         ready = false
     }
 }
