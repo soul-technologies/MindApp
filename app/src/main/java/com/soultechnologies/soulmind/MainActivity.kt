@@ -832,6 +832,9 @@ class MainActivity : Activity() {
         val group = RadioGroup(this)
         group.orientation = RadioGroup.VERTICAL
         group.setPadding(dp(4), dp(2), dp(4), dp(2))
+        // Everything from here to the folder picker is the voice, so it belongs to صوت.
+        col = colVoice
+        col.addView(sectionLabel("الصوت"))
         val engineKeys = listOf("voca", "system", "supertonic")
         val engineNames = listOf(
             "تايني فوكا (مصري)",
@@ -959,6 +962,8 @@ class MainActivity : Activity() {
         col.addView(sampleState)
         col.addView(infoRow("صوت النظام", ttsProbe))
         col.addView(noteLine("السطر اللي فوق قراءة بس: بيقول لنا إذا كان في تليفونك صوت مصري من نظام أندرويد نفسه ولا لأ. التطبيق مش بيتكلم بيه."))
+        // Storage and the folder live with the tools, not with the voice.
+        col = colConn
         val pick = TextView(this)
         pick.text = "اختار فولدر"
         pick.setTextColor(accent)
