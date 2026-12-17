@@ -22,6 +22,8 @@ class VocaTts(private val dir: File) {
 
     companion object {
         const val MODEL = "tiny-voca-neural-egyptian-fp32.onnx"
+        /** The model's own home: Apache-2.0, published by its author. One file, 27 MB. */
+        const val URL = "https://huggingface.co/oddadmix/tiny-voca-neural-egyptian-code-switching/resolve/main/" + MODEL
         const val RATE = 24000
         /** Speaker 1 in the model is the female voice he approved. */
         const val VOICE = 1L
@@ -39,6 +41,62 @@ class VocaTts(private val dir: File) {
 
     fun modelFile(): File = File(dir, MODEL)
     fun modelsPresent(): Boolean = modelFile().exists()
+
+    /**
+     * Downloads the model once into the app's folder. Returns null on success or a short reason.
+     * A half-written file never replaces a good one: it lands as .part and is renamed at the end.
+     */
+    fun download(url: String = URL, progress: (Int) -> Unit = {}): String? {
+        val out = modelFile()
+        if (out.exists() && out.length() > 1_000_000) return null
+        val tmp = File(dir, MODEL + ".part")
+        var conn: java.net.HttpURLConnection? = null
+        return try {
+            dir.mkdirs()
+            conn = (java.net.URL(url).openConnection() as java.net.HttpURLConnection)
+            conn.connectTimeout = 20000
+            conn.readTimeout = 60000
+            conn.instanceFollowRedirects = true
+            conn.setRequestProperty("User-Agent", "SoulMind/Android")
+            conn.connect()
+            if (conn.responseCode != 200) {
+                val code = conn.responseCode
+                conn.disconnect()
+                return "السيرفر رجّع $code على الموديل"
+            }
+            val total = conn.contentLength
+            var got = 0L
+            var lastPct = -1
+            conn.inputStream.use { ins ->
+                tmp.outputStream().use { fos ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n <= 0) break
+                        fos.write(buf, 0, n)
+                        got += n
+                        if (total > 0) {
+                            val pct = (got * 100 / total).toInt()
+                            if (pct != lastPct) { lastPct = pct; progress(pct) }
+                        }
+                    }
+                }
+            }
+            conn.disconnect()
+            if (!tmp.renameTo(out)) {
+                tmp.copyTo(out, overwrite = true)
+                tmp.delete()
+            }
+            if (out.length() < 1_000_000) {
+                out.delete()
+                "الملف نزل ناقص — جرّب تاني"
+            } else null
+        } catch (t: Throwable) {
+            try { tmp.delete() } catch (e: Exception) { }
+            try { conn?.disconnect() } catch (e: Exception) { }
+            "مش قادر أنزّل الموديل: " + (t.message ?: t.javaClass.simpleName)
+        }
+    }
 
     /** Loads espeak and the ONNX session. Returns null on success or a short Arabic reason. */
     fun prepare(): String? {
