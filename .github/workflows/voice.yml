@@ -161,6 +161,7 @@ jobs:
       - name: runtime proof
         run: |
           set -o pipefail
+          command -v readelf > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq binutils; }
           APK="$GITHUB_WORKSPACE/app/build/outputs/apk/release/app-release.apk"
           rm -rf /tmp/apkx && mkdir -p /tmp/apkx && cd /tmp/apkx
           unzip -o -q "$APK" 'lib/*' 'classes*.dex'
@@ -215,14 +216,14 @@ jobs:
           exec > >(tee -a /tmp/pub.log) 2>&1
           trap 'rc=$?; sleep 1; { echo "## publish step exit $rc"; echo "```"; cat /tmp/pub.log 2>/dev/null | tail -c 6000; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
-          TAG="v$VER"
+          TAG="soulmate-$VER"
           echo "publishing $TAG"
           ls -l app/build/outputs/apk/release/
-          cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"
-          ls -l "SoulMind-$VER.apk"
-          sha256sum "SoulMind-$VER.apk"
+          cp app/build/outputs/apk/release/app-release.apk "Soulmate-$VER.apk"
+          ls -l "Soulmate-$VER.apk"
+          sha256sum "Soulmate-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "SoulMind-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "SoulMind $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
+          gh release create "$TAG" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
       - name: keep sources
         run: |
           git config user.name "mind-bot"
@@ -230,4 +231,4 @@ jobs:
           rm -f sources.tar.bz2
           git add app/src/main/java app/src/main/cpp/mind.cpp app/src/main/cpp/CMakeLists.txt app/build.gradle.kts
           git commit -m "voice sources from build" || true
-          git push origin HEAD:main || true
+          git push origin HEAD:soulmate-1.0 || true
