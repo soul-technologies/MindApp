@@ -89,9 +89,9 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
+          # The action runs this with sh, not bash: no process substitution, no here-strings.
           script: |
             set -x
-            exec > >(tee /tmp/shots.log) 2>&1
             mkdir -p /tmp/shots
             adb wait-for-device
             adb shell getprop ro.product.cpu.abi
@@ -115,7 +115,7 @@ jobs:
           {
             echo "## emulator log"
             echo '```'
-            tail -c 4000 /tmp/shots.log 2>/dev/null || echo "no log written"
+            echo "see the shots step log for the adb output"
             echo '```'
             ls -l /tmp/shots 2>/dev/null || true
           } >> "$GITHUB_STEP_SUMMARY"
