@@ -1,10 +1,7 @@
 package com.soultechnologies.soulmind
 
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -30,29 +27,6 @@ object Updater {
     private const val ASSET_PREFIX = "Soulmate-"
     private const val MIN_APK_BYTES = 5L * 1024 * 1024
     private const val MAX_APK_BYTES = 512L * 1024 * 1024
-
-    /** Filled by [UpdateResultReceiver] so the settings row can say what the system installer did. */
-    @Volatile var lastResult: String? = null
-
-    // Only a resumed Activity presents Android's confirmation. A result arriving while the app
-    // is backgrounded is kept until the user brings Soulmate back to the foreground.
-    var confirmationReady: (() -> Unit)? = null
-    private var pendingConfirmation: Intent? = null
-
-    fun receiveConfirmation(intent: Intent) {
-        pendingConfirmation = intent
-        confirmationReady?.invoke()
-    }
-
-    fun presentConfirmation(activity: android.app.Activity) {
-        val intent = pendingConfirmation ?: return
-        pendingConfirmation = null
-        try { activity.startActivity(intent) }
-        catch (e: Exception) {
-            lastResult = "مش قادر أفتح شاشة التسطيب: " + (e.message ?: "خطأ")
-            android.widget.Toast.makeText(activity, lastResult, android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
 
     fun stagedApk(context: Context): File = File(context.filesDir, "update/pending.apk")
 
@@ -249,29 +223,15 @@ object Updater {
      * Hands the verified APK to the system installer. Android shows its own confirmation; there is
      * no way around that tap without root, and there should not be.
      */
-    fun install(context: Context, apk: File): String? {
-        if (!canInstall(context)) return "محتاج تسمح لسولميت إنها تسطّب تطبيقات"
-        return try {
-            val installer = context.packageManager.packageInstaller
-            val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            params.setAppPackageName(context.packageName)
-            val id = installer.createSession(params)
-            installer.openSession(id).use { session ->
-                session.openWrite("soulmate.apk", 0, apk.length()).use { out ->
-                    apk.inputStream().use { input -> input.copyTo(out, 64 * 1024) }
-                    session.fsync(out)
-                }
-                val intent = Intent(context, UpdateResultReceiver::class.java)
-                    .setAction(UpdateResultReceiver.ACTION)
-                val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-                else PendingIntent.FLAG_UPDATE_CURRENT
-                val pending = PendingIntent.getBroadcast(context, id, intent, flags)
-                session.commit(pending.intentSender)
-            }
-            null
-        } catch (t: Throwable) {
-            t.message ?: t.javaClass.simpleName
-        }
+    fun install(activity: android.app.Activity, apk: File) {
+        check(canInstall(activity)) { "محتاج تسمح لسولميت إنها تسطّب تطبيقات" }
+        require(apk == stagedApk(activity) && apk.isFile)
+        val uri = Uri.parse("content://${activity.packageName}.update/pending.apk")
+        activity.startActivity(Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newRawUri("Soulmate update", uri)
+        })
     }
 
     private fun sha256(file: File): String = MessageDigest.getInstance("SHA-256").run {
@@ -301,22 +261,34 @@ object Updater {
     }
 }
 
-/** The system installer answers here: success, a failure with its message, or waiting for the user. */
-class UpdateResultReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION) return
-        val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
-        val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
-        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            @Suppress("DEPRECATION")
-            val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-            Updater.lastResult = if (confirmation == null) "أندرويد ما بعتش شاشة تأكيد التسطيب"
-                else "مستني موافقتك على التسطيب"
-            if (confirmation != null) Updater.receiveConfirmation(confirmation)
-            return
-        }
-        Updater.lastResult = if (status == PackageInstaller.STATUS_SUCCESS) "تم التحديث" else "التسطيب ما تمش: $message"
+/** Exposes exactly the staged APK, read-only, to the system installer via a URI grant. */
+class UpdateApkProvider : android.content.ContentProvider() {
+    override fun onCreate() = true
+    private fun file(uri: Uri): File {
+        val ctx = requireNotNull(context)
+        if (uri != Uri.parse("content://${ctx.packageName}.update/pending.apk"))
+            throw java.io.FileNotFoundException("Unknown update asset")
+        return Updater.stagedApk(ctx)
     }
-
-    companion object { const val ACTION = "com.soultechnologies.soulmate.UPDATE_RESULT" }
+    override fun getType(uri: Uri): String =
+        file(uri).let { "application/vnd.android.package-archive" }
+    override fun openFile(uri: Uri, mode: String): android.os.ParcelFileDescriptor {
+        if (mode != "r") throw java.io.FileNotFoundException("Read-only update asset")
+        return android.os.ParcelFileDescriptor.open(file(uri), android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+    }
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+        selectionArgs: Array<out String>?, sortOrder: String?): android.database.Cursor {
+        val f = file(uri)
+        val name = android.provider.OpenableColumns.DISPLAY_NAME
+        val size = android.provider.OpenableColumns.SIZE
+        val columns = projection?.mapNotNull { it.takeIf { key -> key == name || key == size } }?.toTypedArray()
+            ?: arrayOf(name, size)
+        return android.database.MatrixCursor(columns).apply {
+            addRow(columns.map { if (it == name) f.name else f.length() })
+        }
+    }
+    override fun insert(uri: Uri, values: android.content.ContentValues?): Uri? = throw UnsupportedOperationException()
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
+    override fun update(uri: Uri, values: android.content.ContentValues?, selection: String?,
+        selectionArgs: Array<out String>?): Int = throw UnsupportedOperationException()
 }
