@@ -213,8 +213,6 @@ jobs:
         run: |
           set -o pipefail
           set -x
-          exec > >(tee -a /tmp/pub.log) 2>&1
-          trap 'rc=$?; sleep 1; { echo "## publish step exit $rc"; echo "```"; cat /tmp/pub.log 2>/dev/null | tail -c 6000; echo "```"; } >> "$GITHUB_STEP_SUMMARY"' EXIT
           VER=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
           TAG="soulmate-$VER"
           echo "publishing $TAG"
@@ -222,10 +220,28 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "Soulmate-$VER.apk"
           ls -l "Soulmate-$VER.apk"
           sha256sum "Soulmate-$VER.apk"
-          # This version line never rewrites an existing tag or asset.
-          remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG")
-          if [ -n "$remote_tag" ]; then echo "Release tag already exists: $TAG"; exit 1; fi
-          gh release create "$TAG" --target "$GITHUB_SHA" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
+          # Never rewrite an existing tag or asset: this step fails instead.
+          # A transient network error must not be read as "tag missing".
+          exists=unknown
+          for i in 1 2 3 4 5; do
+            if out=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" 2>&1); then exists=yes; break; fi
+            case "$out" in
+              *"Not Found"*|*404*) exists=no; break ;;
+            esac
+            echo "tag check attempt $i could not reach GitHub: $out"
+            sleep 10
+          done
+          echo "tag $TAG exists: $exists"
+          if [ "$exists" = "unknown" ]; then echo "could not check tag $TAG, not publishing"; exit 1; fi
+          if [ "$exists" = "yes" ]; then echo "Release tag already exists: $TAG"; exit 1; fi
+          published=no
+          for i in 1 2 3; do
+            if gh release create "$TAG" --target "$GITHUB_SHA" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."; then published=yes; break; fi
+            echo "release create attempt $i failed, retrying"
+            sleep 20
+          done
+          if [ "$published" != "yes" ]; then echo "release create failed after 3 attempts"; exit 1; fi
+          gh release view "$TAG" --json tagName,targetCommitish,assets | tee /tmp/release.json
       - name: keep sources
         run: |
           git config user.name "mind-bot"
