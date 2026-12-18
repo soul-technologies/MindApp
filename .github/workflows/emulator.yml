@@ -96,9 +96,17 @@ jobs:
             adb wait-for-device
             adb shell getprop ro.product.cpu.abi
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n com.soultechnologies.soulmind/.MainActivity
+            adb shell am start -n com.soultechnologies.soulmate/.MainActivity
             sleep 25
-            adb exec-out screencap -p > /tmp/shots/01-chat.png
+            adb shell wm size
+            adb exec-out screencap -p > /tmp/shots/01-chat-closed.png
+            # open the drawer from the header menu, then close it with the scrim
+            adb shell input tap 1010 100
+            sleep 3
+            adb exec-out screencap -p > /tmp/shots/02-drawer-open.png
+            adb shell input tap 120 900
+            sleep 3
+            adb exec-out screencap -p > /tmp/shots/03-drawer-closed-again.png
             ls -l /tmp/shots
 
       - name: what the emulator said
