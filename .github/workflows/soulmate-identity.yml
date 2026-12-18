@@ -16,139 +16,85 @@ jobs:
       - name: apply the Soulmate identity
         run: |
           set -e
-          python3 - <<'PY'
-          import sys, os
+          python3 - <<'PYEOF'
+          import base64, os, sys
           def edit(path, pairs):
-              s = open(path, encoding='utf-8').read()
+              s = open(path, encoding="utf-8").read()
               for old, new in pairs:
                   n = s.count(old)
                   if n != 1:
-                      sys.exit(f'{path}: expected 1 of {old!r}, found {n}')
+                      sys.exit("%s: expected 1 of %r, found %d" % (path, old, n))
                   s = s.replace(old, new)
-              open(path, 'w', encoding='utf-8').write(s)
-              print('edited', path)
+              open(path, "w", encoding="utf-8").write(s)
+              print("edited", path)
 
-          edit('app/build.gradle.kts', [
-              ('applicationId = "com.soultechnologies.soulmind"', 'applicationId = "com.soultechnologies.soulmate"'),
-              ('versionCode = 28', 'versionCode = 1'),
-              ('versionName = "0.9.4"', 'versionName = "1.0"'),
+          edit("app/build.gradle.kts", [
+              ("applicationId = \"com.soultechnologies.soulmind\"", "applicationId = \"com.soultechnologies.soulmate\""),
+              ("versionCode = 28", "versionCode = 1"),
+              ("versionName = \"0.9.4\"", "versionName = \"1.0\""),
           ])
-          edit('app/src/main/AndroidManifest.xml', [
-              ('android:label="SoulMind"', 'android:label="Soulmate"'),
-              ('android:icon="@drawable/ic_launcher"',
-               'android:icon="@mipmap/ic_launcher"\n        android:roundIcon="@mipmap/ic_launcher_round"'),
+          edit("app/src/main/AndroidManifest.xml", [
+              ("android:label=\"SoulMind\"", "android:label=\"Soulmate\""),
+              ("android:icon=\"@drawable/ic_launcher\"",
+               "android:icon=\"@mipmap/ic_launcher\"\n        android:roundIcon=\"@mipmap/ic_launcher_round\""),
           ])
-          edit('app/src/main/res/values/strings.xml', [
-              ('<string name="app_name">SoulMind</string>', '<string name="app_name">Soulmate</string>'),
+          edit("app/src/main/res/values/strings.xml", [
+              ("<string name=\"app_name\">SoulMind</string>", "<string name=\"app_name\">Soulmate</string>"),
           ])
-          edit('app/src/main/java/com/soultechnologies/soulmind/MainActivity.kt', [
-              ('android.os.Environment.getExternalStorageDirectory(), "SoulMind")',
-               'android.os.Environment.getExternalStorageDirectory(), "Soulmate")'),
-              ('val head = "SoulMind crash\\n"', 'val head = "Soulmate crash\\n"'),
-              ('        t.text = "SoulMind"', '        t.text = "Soulmate"'),
-              ('"https://github.com/soul-technologies/MindApp/releases/download/v" + (ver ?: "0.9.4") + "/"',
-               '"https://github.com/soul-technologies/MindApp/releases/download/soulmate-" + (ver ?: "1.0") + "/"'),
-              ('val base = "https://github.com/soul-technologies/MindApp/releases/download/v" + ver + "/"',
-               'val base = "https://github.com/soul-technologies/MindApp/releases/download/soulmate-" + ver + "/"'),
+          edit("app/src/main/java/com/soultechnologies/soulmind/MainActivity.kt", [
+              ("android.os.Environment.getExternalStorageDirectory(), \"SoulMind\")",
+               "android.os.Environment.getExternalStorageDirectory(), \"Soulmate\")"),
+              ("val head = \"SoulMind crash\\n\"", "val head = \"Soulmate crash\\n\""),
+              ("        t.text = \"SoulMind\"", "        t.text = \"Soulmate\""),
+              ("releases/download/v\" + (ver ?: \"0.9.4\") + \"/\"", "releases/download/soulmate-\" + (ver ?: \"1.0\") + \"/\""),
+              ("releases/download/v\" + ver + \"/\"", "releases/download/soulmate-\" + ver + \"/\""),
           ])
-          edit('app/src/main/java/com/soultechnologies/soulmind/Tools.kt', [
-              ('const val DIR_NAME = "SoulMind"', 'const val DIR_NAME = "Soulmate"'),
+          edit("app/src/main/java/com/soultechnologies/soulmind/Tools.kt", [
+              ("const val DIR_NAME = \"SoulMind\"", "const val DIR_NAME = \"Soulmate\""),
           ])
-          p = 'app/src/main/java/com/soultechnologies/soulmind/VocaTts.kt'
-          s = open(p, encoding='utf-8').read()
-          if s.count('"SoulMind/Android"') != 2:
-              sys.exit('VocaTts: user agent not found twice')
-          open(p, 'w', encoding='utf-8').write(s.replace('"SoulMind/Android"', '"Soulmate/Android"'))
-          print('edited', p)
+          p = "app/src/main/java/com/soultechnologies/soulmind/VocaTts.kt"
+          s = open(p, encoding="utf-8").read()
+          if s.count("\"SoulMind/Android\"") != 2:
+              sys.exit("VocaTts user agent not found twice")
+          open(p, "w", encoding="utf-8").write(s.replace("\"SoulMind/Android\"", "\"Soulmate/Android\""))
+          print("edited", p)
 
-          legacy = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0E1216" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#F5B23C" android:pathData="M54,24a30,30 0 1,0 0.1,0z" />
-    <path android:fillColor="#0E1216" android:pathData="M54,40a14,14 0 1,0 0.1,0z" />
-</vector>
-'''
-          open('app/src/main/res/drawable/ic_launcher.xml', 'w', encoding='utf-8').write(legacy)
+          files = {
+              "app/src/main/res/drawable/ic_launcher.xml": "PHZlY3RvciB4bWxuczphbmRyb2lkPSJodHRwOi8vc2NoZW1hcy5hbmRyb2lkLmNvbS9hcGsvcmVzL2FuZHJvaWQiCiAgICBhbmRyb2lkOndpZHRoPSIxMDhkcCIgYW5kcm9pZDpoZWlnaHQ9IjEwOGRwIgogICAgYW5kcm9pZDp2aWV3cG9ydFdpZHRoPSIxMDgiIGFuZHJvaWQ6dmlld3BvcnRIZWlnaHQ9IjEwOCI+CiAgICA8cGF0aCBhbmRyb2lkOmZpbGxDb2xvcj0iIzBFMTIxNiIgYW5kcm9pZDpwYXRoRGF0YT0iTTAsMGgxMDh2MTA4aC0xMDh6IiAvPgogICAgPHBhdGggYW5kcm9pZDpmaWxsQ29sb3I9IiNGNUIyM0MiIGFuZHJvaWQ6cGF0aERhdGE9Ik01NCwyNGEzMCwzMCAwIDEsMCAwLjEsMHoiIC8+CiAgICA8cGF0aCBhbmRyb2lkOmZpbGxDb2xvcj0iIzBFMTIxNiIgYW5kcm9pZDpwYXRoRGF0YT0iTTU0LDQwYTE0LDE0IDAgMSwwIDAuMSwweiIgLz4KPC92ZWN0b3I+Cg==",
+              "app/src/main/res/drawable/ic_launcher_round.xml": "PHZlY3RvciB4bWxuczphbmRyb2lkPSJodHRwOi8vc2NoZW1hcy5hbmRyb2lkLmNvbS9hcGsvcmVzL2FuZHJvaWQiCiAgICBhbmRyb2lkOndpZHRoPSIxMDhkcCIgYW5kcm9pZDpoZWlnaHQ9IjEwOGRwIgogICAgYW5kcm9pZDp2aWV3cG9ydFdpZHRoPSIxMDgiIGFuZHJvaWQ6dmlld3BvcnRIZWlnaHQ9IjEwOCI+CiAgICA8cGF0aCBhbmRyb2lkOmZpbGxDb2xvcj0iIzBFMTIxNiIgYW5kcm9pZDpwYXRoRGF0YT0iTTU0LDBhNTQsNTQgMCAxLDAgMC4xLDB6IiAvPgogICAgPHBhdGggYW5kcm9pZDpmaWxsQ29sb3I9IiNGNUIyM0MiIGFuZHJvaWQ6cGF0aERhdGE9Ik01NCwyNGEzMCwzMCAwIDEsMCAwLjEsMHoiIC8+CiAgICA8cGF0aCBhbmRyb2lkOmZpbGxDb2xvcj0iIzBFMTIxNiIgYW5kcm9pZDpwYXRoRGF0YT0iTTU0LDQwYTE0LDE0IDAgMSwwIDAuMSwweiIgLz4KPC92ZWN0b3I+Cg==",
+              "app/src/main/res/drawable/ic_launcher_background.xml": "PHZlY3RvciB4bWxuczphbmRyb2lkPSJodHRwOi8vc2NoZW1hcy5hbmRyb2lkLmNvbS9hcGsvcmVzL2FuZHJvaWQiCiAgICBhbmRyb2lkOndpZHRoPSIxMDhkcCIgYW5kcm9pZDpoZWlnaHQ9IjEwOGRwIgogICAgYW5kcm9pZDp2aWV3cG9ydFdpZHRoPSIxMDgiIGFuZHJvaWQ6dmlld3BvcnRIZWlnaHQ9IjEwOCI+CiAgICA8cGF0aCBhbmRyb2lkOmZpbGxDb2xvcj0iIzBFMTIxNiIgYW5kcm9pZDpwYXRoRGF0YT0iTTAsMGgxMDh2MTA4aC0xMDh6IiAvPgo8L3ZlY3Rvcj4K",
+              "app/src/main/res/drawable/ic_launcher_foreground.xml": "PHZlY3RvciB4bWxuczphbmRyb2lkPSJodHRwOi8vc2NoZW1hcy5hbmRyb2lkLmNvbS9hcGsvcmVzL2FuZHJvaWQiCiAgICBhbmRyb2lkOndpZHRoPSIxMDhkcCIgYW5kcm9pZDpoZWlnaHQ9IjEwOGRwIgogICAgYW5kcm9pZDp2aWV3cG9ydFdpZHRoPSIxMDgiIGFuZHJvaWQ6dmlld3BvcnRIZWlnaHQ9IjEwOCI+CiAgICA8Z3JvdXAgYW5kcm9pZDpzY2FsZVg9IjAuNjY2NyIgYW5kcm9pZDpzY2FsZVk9IjAuNjY2NyIgYW5kcm9pZDpwaXZvdFg9IjU0IiBhbmRyb2lkOnBpdm90WT0iNTQiPgogICAgICAgIDxwYXRoIGFuZHJvaWQ6ZmlsbENvbG9yPSIjRjVCMjNDIiBhbmRyb2lkOnBhdGhEYXRhPSJNNTQsMjRhMzAsMzAgMCAxLDAgMC4xLDB6IiAvPgogICAgICAgIDxwYXRoIGFuZHJvaWQ6ZmlsbENvbG9yPSIjMEUxMjE2IiBhbmRyb2lkOnBhdGhEYXRhPSJNNTQsNDBhMTQsMTQgMCAxLDAgMC4xLDB6IiAvPgogICAgPC9ncm91cD4KPC92ZWN0b3I+Cg==",
+              "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGFkYXB0aXZlLWljb24geG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxiYWNrZ3JvdW5kIGFuZHJvaWQ6ZHJhd2FibGU9IkBkcmF3YWJsZS9pY19sYXVuY2hlcl9iYWNrZ3JvdW5kIiAvPgogICAgPGZvcmVncm91bmQgYW5kcm9pZDpkcmF3YWJsZT0iQGRyYXdhYmxlL2ljX2xhdW5jaGVyX2ZvcmVncm91bmQiIC8+CjwvYWRhcHRpdmUtaWNvbj4K",
+              "app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml": "PD94bWwgdmVyc2lvbj0iMS4wIiBlbmNvZGluZz0idXRmLTgiPz4KPGFkYXB0aXZlLWljb24geG1sbnM6YW5kcm9pZD0iaHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lkIj4KICAgIDxiYWNrZ3JvdW5kIGFuZHJvaWQ6ZHJhd2FibGU9IkBkcmF3YWJsZS9pY19sYXVuY2hlcl9iYWNrZ3JvdW5kIiAvPgogICAgPGZvcmVncm91bmQgYW5kcm9pZDpkcmF3YWJsZT0iQGRyYXdhYmxlL2ljX2xhdW5jaGVyX2ZvcmVncm91bmQiIC8+CjwvYWRhcHRpdmUtaWNvbj4K",
+          }
+          for path, b64 in files.items():
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              open(path, "wb").write(base64.b64decode(b64))
+              print("wrote", path)
 
-          bg = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0E1216" android:pathData="M0,0h108v108h-108z" />
-</vector>
-'''
-          open('app/src/main/res/drawable/ic_launcher_background.xml', 'w', encoding='utf-8').write(bg)
-
-          fg = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <group android:scaleX="0.6667" android:scaleY="0.6667" android:pivotX="54" android:pivotY="54">
-        <path android:fillColor="#F5B23C" android:pathData="M54,24a30,30 0 1,0 0.1,0z" />
-        <path android:fillColor="#0E1216" android:pathData="M54,40a14,14 0 1,0 0.1,0z" />
-    </group>
-</vector>
-'''
-          open('app/src/main/res/drawable/ic_launcher_foreground.xml', 'w', encoding='utf-8').write(fg)
-
-          os.makedirs('app/src/main/res/mipmap-anydpi-v26', exist_ok=True)
-          adaptive = '''<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@drawable/ic_launcher_background" />
-    <foreground android:drawable="@drawable/ic_launcher_foreground" />
-</adaptive-icon>
-'''
-          open('app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml', 'w', encoding='utf-8').write(adaptive)
-          round_adaptive = adaptive.replace('<adaptive-icon', '<adaptive-icon')
-          open('app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml', 'w', encoding='utf-8').write(round_adaptive)
-
-          legacy_round = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#0E1216" android:pathData="M54,0a54,54 0 1,0 0.1,0z" />
-    <path android:fillColor="#F5B23C" android:pathData="M54,24a30,30 0 1,0 0.1,0z" />
-    <path android:fillColor="#0E1216" android:pathData="M54,40a14,14 0 1,0 0.1,0z" />
-</vector>
-'''
-          open('app/src/main/res/drawable/ic_launcher_round.xml', 'w', encoding='utf-8').write(legacy_round)
-          print('icons written')
-
-          p = '.github/workflows/voice.yml'
-          w = open(p, encoding='utf-8').read()
+          p = ".github/workflows/voice.yml"
+          w = open(p, encoding="utf-8").read()
           pairs = [
-              ('          TAG="v$VER"\n', '          TAG="soulmate-$VER"\n'),
-              ('          cp app/build/outputs/apk/release/app-release.apk "SoulMind-$VER.apk"\n          ls -l "SoulMind-$VER.apk"\n          sha256sum "SoulMind-$VER.apk"\n',
-               '          cp app/build/outputs/apk/release/app-release.apk "Soulmate-$VER.apk"\n          ls -l "Soulmate-$VER.apk"\n          sha256sum "Soulmate-$VER.apk"\n'),
-              ('gh release create "$TAG" "SoulMind-$VER.apk"', 'gh release create "$TAG" "Soulmate-$VER.apk"'),
-              ('--title "SoulMind $VER"', '--title "Soulmate $VER"'),
-              ('          git push origin HEAD:main || true', '          git push origin HEAD:soulmate-1.0 || true'),
+              ("          TAG=\"v$VER\"\n", "          TAG=\"soulmate-$VER\"\n"),
+              ("\"SoulMind-$VER.apk\"", "\"Soulmate-$VER.apk\"", 4),
+              ("--title \"SoulMind $VER\"", "--title \"Soulmate $VER\""),
+              ("          git push origin HEAD:main || true", "          git push origin HEAD:soulmate-1.0 || true"),
+              ("""      - name: runtime proof\n        run: |\n          set -o pipefail\n""",
+               """      - name: runtime proof\n        run: |\n          set -o pipefail\n          command -v readelf > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq binutils; }\n"""),
           ]
-          for old, new in pairs:
-              if w.count(old) != 1:
-                  sys.exit(f'voice.yml: expected 1 of {old!r}, found {w.count(old)}')
+          for pair in pairs:
+              old, new = pair[0], pair[1]
+              want = pair[2] if len(pair) > 2 else 1
+              if w.count(old) != want:
+                  sys.exit("voice.yml: expected %d of %r, found %d" % (want, old, w.count(old)))
               w = w.replace(old, new)
-          old_proof = '''      - name: runtime proof
-        run: |
-          set -o pipefail
-          APK="$GITHUB_WORKSPACE/app/build/outputs/apk/release/app-release.apk"'''
-          new_proof = '''      - name: runtime proof
-        run: |
-          set -o pipefail
-          command -v readelf > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq binutils; }
-          APK="$GITHUB_WORKSPACE/app/build/outputs/apk/release/app-release.apk"'''
-          if w.count(old_proof) != 1:
-              sys.exit('voice.yml: runtime proof step not found as expected')
-          w = w.replace(old_proof, new_proof)
-          open(p, 'w', encoding='utf-8').write(w)
-          print('edited', p)
-          PY
+          open(p, "w", encoding="utf-8").write(w)
+          print("edited", p)
+          PYEOF
+          git rm -r -q --ignore-unmatch .github/workflows/.github
           git rm -q .github/workflows/soulmate-identity.yml
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
           git add -A
-          git commit -m "Soulmate 1.0: second app identity and its own amber icon
-
-applicationId com.soultechnologies.soulmate, label and launcher name Soulmate,
-versionCode 1 / versionName 1.0, its own external folder so the two apps cannot
-share data, voice assets fetched from the soulmate-<ver> tag, and the SoulMind
-mark in amber as the launcher, round and adaptive icons."
+          git commit -m "Soulmate 1.0: second app identity and its own amber icon" -m "applicationId com.soultechnologies.soulmate, label and launcher name Soulmate, versionCode 1 / versionName 1.0, its own external folder so the two apps cannot share data, voice assets fetched from the soulmate tag, and the SoulMind mark in amber as the launcher, round and adaptive icons."
           git push origin HEAD:soulmate-1.0
