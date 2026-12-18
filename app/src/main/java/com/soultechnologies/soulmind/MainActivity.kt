@@ -358,7 +358,7 @@ class MainActivity : Activity() {
         input.textSize = 15f
         input.background = round(Color.parseColor("#17171A"))
         input.setPadding(dp(14), dp(10), dp(14), dp(10))
-        input.gravity = Gravity.TOP or Gravity.START
+        input.gravity = Gravity.TOP or Gravity.END
         run {
             val cursor = GradientDrawable()
             cursor.setColor(accent)
@@ -394,7 +394,10 @@ class MainActivity : Activity() {
         dlp.gravity = Gravity.RIGHT
         drawer.layoutParams = dlp
         root.addView(drawer)
-        drawer.post { drawer.translationX = -drawer.width.toFloat() }
+        // The drawer is pinned to the right edge, so closed means pushed off to the right.
+        // It used to be -width, which dragged it across the screen and parked it half off the
+        // left edge: the panel looked open, clipped, and could not be used.
+        drawer.post { drawer.translationX = closedDrawerX() }
 
         setContentView(root)
     }
@@ -1151,6 +1154,12 @@ class MainActivity : Activity() {
         return row
     }
 
+    /** Where the drawer rests when closed: fully off the edge it is pinned to. */
+    private fun closedDrawerX(): Float {
+        val w = if (drawer.width > 0) drawer.width else dp(300)
+        return w.toFloat()
+    }
+
     private fun openDrawer() {
         scrim.visibility = View.VISIBLE
         drawer.animate().translationX(0f).setDuration(220).start()
@@ -1158,7 +1167,14 @@ class MainActivity : Activity() {
 
     private fun closeDrawer() {
         scrim.visibility = View.GONE
-        drawer.animate().translationX(-drawer.width.toFloat()).setDuration(200).start()
+        drawer.animate().translationX(closedDrawerX()).setDuration(200).start()
+    }
+
+    /** Back closes the drawer before it leaves the screen. */
+    override fun onBackPressed() {
+        if (drawer.translationX < closedDrawerX() - 1f) { closeDrawer(); return }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
     }
 
     private fun refreshConversations() {
