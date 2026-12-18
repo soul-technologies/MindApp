@@ -15,6 +15,10 @@ on:
         required: false
         default: "design proof"
 
+# The screenshots are committed back to the design-proof branch, so the token needs to write.
+permissions:
+  contents: write
+
 jobs:
   shots:
     runs-on: ubuntu-latest
