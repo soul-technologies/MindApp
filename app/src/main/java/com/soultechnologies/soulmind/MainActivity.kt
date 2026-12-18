@@ -597,6 +597,23 @@ class MainActivity : Activity() {
         for (k in tabViews.indices) tabViews[k].setOnClickListener { showTab(k) }
         showTab(settingsTab)
 
+        // ---- updates: only this app's own releases, and only after the file checks out ----
+        colConn.addView(sectionLabel("التحديثات"))
+        val updInfo = TextView(this)
+        updInfo.text = "النسخة " + Updater.installedVersionName(this)
+        updInfo.setTextColor(dim)
+        updInfo.textSize = 12f
+        updInfo.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        val updBtn = TextView(this)
+        updBtn.text = "تحقق من التحديث"
+        updBtn.setTextColor(accent)
+        updBtn.textSize = 14f
+        updBtn.setPadding(dp(4), dp(10), dp(4), dp(6))
+        updBtn.layoutDirection = View.LAYOUT_DIRECTION_RTL
+        updBtn.setOnClickListener { checkForUpdate(updBtn, updInfo) }
+        colConn.addView(updBtn)
+        colConn.addView(updInfo)
+
         col.addView(sectionLabel("سطر النظام عند رسالة عربية"))
         val arField = settingsField(lineArabic())
         arField.addTextChangedListener(object : TextWatcher {
@@ -1057,6 +1074,45 @@ class MainActivity : Activity() {
         val lp = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         addContentView(root, lp)
         close.setOnClickListener { (root.parent as? ViewGroup)?.removeView(root) }
+    }
+
+
+    /**
+     * One update path: find this app's own newest release, download it, check that the file really
+     * is a newer build of this package signed with this key, and only then hand it to the system.
+     */
+    private fun checkForUpdate(button: TextView, info: TextView) {
+        button.isEnabled = false
+        info.text = "بدور على تحديث…"
+        Thread {
+            try {
+                val release = Updater.latest()
+                if (release == null) {
+                    runOnUiThread { info.text = "مفيش تحديث متاح"; button.isEnabled = true }
+                    return@Thread
+                }
+                if (!Updater.newer(release.version, Updater.installedVersionName(this))) {
+                    runOnUiThread { info.text = "انت على أحدث نسخة (" + release.version + ")"; button.isEnabled = true }
+                    return@Thread
+                }
+                runOnUiThread { info.text = "بنزّل " + release.version + "… 0%" }
+                val fetched = Updater.fetch(this, release) { pct ->
+                    runOnUiThread { info.text = "بنزّل " + release.version + "… " + pct + "%" }
+                }
+                fetched.onSuccess { apk ->
+                    runOnUiThread { info.text = "بنسطّب " + release.version + "…" }
+                    val problem = Updater.install(this, apk)
+                    runOnUiThread {
+                        info.text = problem ?: ("مستني موافقتك على تسطيب " + release.version)
+                        button.isEnabled = true
+                    }
+                }.onFailure { e ->
+                    runOnUiThread { info.text = "التحديث ما تمش: " + (e.message ?: "خطأ"); button.isEnabled = true }
+                }
+            } catch (t: Throwable) {
+                runOnUiThread { info.text = "التحديث ما تمش: " + (t.message ?: "خطأ"); button.isEnabled = true }
+            }
+        }.start()
     }
 
     private fun settingsField(text: String): EditText {
