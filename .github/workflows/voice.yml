@@ -198,7 +198,7 @@ jobs:
             echo "libmind.so espeak symbols:"
             nm -D lib/arm64-v8a/libmind.so 2>/dev/null | grep -i espeak | head -10
             echo '```'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY" || true
       - name: upload apk artifact
         uses: actions/upload-artifact@v4
         with:
