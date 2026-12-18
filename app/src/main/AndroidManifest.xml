@@ -46,9 +46,10 @@
             android:name=".GenService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- Answers the system installer so the settings row can say what happened. -->
-        <receiver
-            android:name=".UpdateResultReceiver"
-            android:exported="false" />
+        <provider
+            android:name=".UpdateApkProvider"
+            android:authorities="${applicationId}.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>
