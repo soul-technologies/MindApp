@@ -86,6 +86,37 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      - name: prepare drawer proof script
+        run: |
+          cat > /tmp/soulmate-drawer-proof.sh <<'SCRIPT'
+          set -euo pipefail
+          mkdir -p /tmp/shots
+          adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+          adb shell am start -W -n com.soultechnologies.soulmate/com.soultechnologies.soulmind.MainActivity
+          sleep 3
+          adb shell dumpsys window | grep 'mCurrentFocus=.*com.soultechnologies.soulmate'
+          ui() {
+            adb shell uiautomator dump /sdcard/soulmate-window.xml >/tmp/ui-dump.log
+            adb pull /sdcard/soulmate-window.xml "$1" >>/tmp/ui-dump.log
+          }
+          ui /tmp/closed.xml
+          adb exec-out screencap -p > /tmp/shots/01-chat-closed.png
+          MENU=$(python3 -c 'import re,xml.etree.ElementTree as E; n=next(n for n in E.parse("/tmp/closed.xml").iter("node") if n.get("text")==chr(9776)); a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds"))); print((a+c)//2,(b+d)//2)')
+          adb shell input tap ${MENU}
+          sleep 1
+          ui /tmp/open.xml
+          grep -q 'محادثة جديدة' /tmp/open.xml
+          adb exec-out screencap -p > /tmp/shots/02-drawer-open.png
+          adb shell input keyevent KEYCODE_BACK
+          sleep 1
+          ui /tmp/reclosed.xml
+          if grep -q 'محادثة جديدة' /tmp/reclosed.xml; then exit 1; fi
+          adb shell dumpsys window | grep 'mCurrentFocus=.*com.soultechnologies.soulmate'
+          adb exec-out screencap -p > /tmp/shots/03-drawer-closed-again.png
+          if cmp -s /tmp/shots/01-chat-closed.png /tmp/shots/02-drawer-open.png; then exit 1; fi
+          if cmp -s /tmp/shots/02-drawer-open.png /tmp/shots/03-drawer-closed-again.png; then exit 1; fi
+          SCRIPT
+
       - name: shots
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -94,30 +125,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           # The action runs this with sh, not bash: no process substitution, no here-strings.
-          script: |
-            set -x
-            mkdir -p /tmp/shots
-            adb wait-for-device
-            SIZE=$(adb shell wm size | tr -d '\r' | sed 's/.*: //')
-            W=${SIZE%x*}
-            H=${SIZE#*x}
-            echo "screen $W x $H"
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            # The activity class keeps the Kotlin package, which is not the application id.
-            adb shell am start -n com.soultechnologies.soulmate/com.soultechnologies.soulmind.MainActivity
-            sleep 30
-            adb shell dumpsys window | grep -m1 mCurrentFocus || true
-            adb exec-out screencap -p > /tmp/shots/01-chat-closed.png
-            # the menu button sits in the header at the right edge
-            adb shell input tap $((W-20)) 35
-            sleep 3
-            adb exec-out screencap -p > /tmp/shots/02-drawer-open.png
-            # tap the scrim, which is everything the drawer does not cover
-            adb shell input tap $((W/8)) $((H/2))
-            sleep 3
-            adb exec-out screencap -p > /tmp/shots/03-drawer-closed-again.png
-            adb logcat -d -s AndroidRuntime:E | tail -40 || true
-            ls -l /tmp/shots
+          script: bash /tmp/soulmate-drawer-proof.sh
 
       - name: what the emulator said
         if: always()
