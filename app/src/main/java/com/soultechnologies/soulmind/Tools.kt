@@ -39,7 +39,7 @@ class Tools(private val act: Activity) {
         const val WEB_OPEN = "web_open"
         const val WEB_FETCH = "web_fetch"
         const val ALL = "all"
-        const val DIR_NAME = "SoulMind"
+        const val DIR_NAME = "Soulmate"
 
         val LABELS = mapOf(
             OPEN_APP to "يفتح تطبيق",

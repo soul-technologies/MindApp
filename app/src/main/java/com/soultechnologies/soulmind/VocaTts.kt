@@ -70,7 +70,7 @@ class VocaTts(private val dir: File) {
                 conn.connectTimeout = 20000
                 conn.readTimeout = 45000
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "SoulMind/Android")
+                conn.setRequestProperty("User-Agent", "Soulmate/Android")
                 if (have > 0) conn.setRequestProperty("Range", "bytes=" + have + "-")
                 conn.connect()
                 val code = conn.responseCode
@@ -144,7 +144,7 @@ class VocaTts(private val dir: File) {
                 conn.connectTimeout = 20000
                 conn.readTimeout = 45000
                 conn.instanceFollowRedirects = true
-                conn.setRequestProperty("User-Agent", "SoulMind/Android")
+                conn.setRequestProperty("User-Agent", "Soulmate/Android")
                 conn.connect()
                 if (conn.responseCode != 200) return "السيرفر رجّع ${conn.responseCode} على بيانات الصوت"
                 val total = conn.contentLengthLong

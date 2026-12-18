@@ -9,11 +9,11 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        applicationId = "com.soultechnologies.soulmind"
+        applicationId = "com.soultechnologies.soulmate"
         minSdk = 29
         targetSdk = 34
-        versionCode = 28
-        versionName = "0.9.4"
+        versionCode = 1
+        versionName = "1.0"
         // arm64 only for real builds. The design-proof emulator on CI is x86_64, so it passes
         // -Pabis=x86_64 and gets a throwaway build it can actually install.
         ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a").split(",") }

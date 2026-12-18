@@ -108,7 +108,7 @@ class MainActivity : Activity() {
 
     /** Where a crash is written so it can be read and copied instead of described. */
     private fun crashFile(): File {
-        val dir = File(android.os.Environment.getExternalStorageDirectory(), "SoulMind")
+        val dir = File(android.os.Environment.getExternalStorageDirectory(), "Soulmate")
         return try {
             if (!dir.isDirectory) dir.mkdirs()
             val f = File(dir, "crash.txt")
@@ -128,7 +128,7 @@ class MainActivity : Activity() {
             try {
                 val sw = java.io.StringWriter()
                 error.printStackTrace(java.io.PrintWriter(sw))
-                val head = "SoulMind crash\n" + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + "\n\n"
+                val head = "Soulmate crash\n" + java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()) + "\n\n"
                 crashFile().writeText(head + sw.toString().take(20000))
             } catch (t: Throwable) { }
             if (previous != null) previous.uncaughtException(thread, error) else android.os.Process.killProcess(android.os.Process.myPid())
@@ -285,7 +285,7 @@ class MainActivity : Activity() {
         val titles = LinearLayout(this)
         titles.orientation = LinearLayout.VERTICAL
         val t = TextView(this)
-        t.text = "SoulMind"
+        t.text = "Soulmate"
         t.setTextColor(ink)
         t.textSize = 16f
         t.setTypeface(null, Typeface.BOLD)
@@ -890,7 +890,7 @@ class MainActivity : Activity() {
             speedLabel.text = "بنزّل موديل تايني فوكا… 0%"
             Thread {
                 val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { null }
-                val assets = "https://github.com/soul-technologies/MindApp/releases/download/v" + (ver ?: "0.9.4") + "/"
+                val assets = "https://github.com/soul-technologies/MindApp/releases/download/soulmate-" + (ver ?: "1.0") + "/"
                 // The data tree first: a model without eSpeak data cannot say a word.
                 val dataErr = vocaTts.provisionEspeak(assets) { pct ->
                     runOnUiThread {
@@ -1299,7 +1299,7 @@ class MainActivity : Activity() {
     private fun downloadVoice() {
         val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { null }
         if (ver == null) { speedLabel.text = "مش عارف نسخة التطبيق"; return }
-        val base = "https://github.com/soul-technologies/MindApp/releases/download/v" + ver + "/"
+        val base = "https://github.com/soul-technologies/MindApp/releases/download/soulmate-" + ver + "/"
         speedLabel.text = "بنزّل الصوت… 0%"
         Thread {
             val err = voice.download(base) { pct ->
