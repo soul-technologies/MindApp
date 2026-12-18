@@ -223,7 +223,7 @@ jobs:
           ls -l "Soulmate-$VER.apk"
           sha256sum "Soulmate-$VER.apk"
           gh release delete "$TAG" --yes --cleanup-tag || true
-          gh release create "$TAG" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
+          gh release create "$TAG" --target "$GITHUB_SHA" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
       - name: keep sources
         run: |
           git config user.name "mind-bot"
