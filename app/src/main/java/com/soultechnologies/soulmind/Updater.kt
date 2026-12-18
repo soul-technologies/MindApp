@@ -34,6 +34,28 @@ object Updater {
     /** Filled by [UpdateResultReceiver] so the settings row can say what the system installer did. */
     @Volatile var lastResult: String? = null
 
+    // Only a resumed Activity presents Android's confirmation. A result arriving while the app
+    // is backgrounded is kept until the user brings Soulmate back to the foreground.
+    var confirmationReady: (() -> Unit)? = null
+    private var pendingConfirmation: Intent? = null
+
+    fun receiveConfirmation(intent: Intent) {
+        pendingConfirmation = intent
+        confirmationReady?.invoke()
+    }
+
+    fun presentConfirmation(activity: android.app.Activity) {
+        val intent = pendingConfirmation ?: return
+        pendingConfirmation = null
+        try { activity.startActivity(intent) }
+        catch (e: Exception) {
+            lastResult = "مش قادر أفتح شاشة التسطيب: " + (e.message ?: "خطأ")
+            android.widget.Toast.makeText(activity, lastResult, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun stagedApk(context: Context): File = File(context.filesDir, "update/pending.apk")
+
     data class Release(
         val tag: String,
         val version: String,
@@ -108,7 +130,7 @@ object Updater {
      */
     fun fetch(context: Context, release: Release, progress: (Int) -> Unit): Result<File> {
         val dir = File(context.filesDir, "update").apply { mkdirs() }
-        val out = File(dir, "pending.apk")
+        val out = stagedApk(context)
         val part = File(dir, "pending.apk.part")
         if (part.exists() && part.length() > release.bytes) part.delete()
         var attempt = 0
@@ -163,7 +185,10 @@ object Updater {
                     part.copyTo(out, overwrite = true); part.delete()
                 }
                 val problem = verify(context, out)
-                return if (problem == null) Result.success(out) else Result.failure(IllegalStateException(problem))
+                return if (problem == null) Result.success(out) else {
+                    out.delete()
+                    Result.failure(IllegalStateException(problem))
+                }
             } catch (t: Throwable) {
                 last = t.message ?: t.javaClass.simpleName
             } finally {
@@ -211,7 +236,7 @@ object Updater {
         if (Build.VERSION.SDK_INT >= 26) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            runCatching { context.startActivity(intent) }
+            context.startActivity(intent)
         }
     }
 
@@ -277,11 +302,15 @@ class UpdateResultReceiver : BroadcastReceiver() {
         if (intent.action != ACTION) return
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
-        Updater.lastResult = when (status) {
-            PackageInstaller.STATUS_SUCCESS -> "تم التحديث"
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> "مستني موافقتك على التسطيب"
-            else -> "التسطيب ما تمش: $message"
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            @Suppress("DEPRECATION")
+            val confirmation = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+            Updater.lastResult = if (confirmation == null) "أندرويد ما بعتش شاشة تأكيد التسطيب"
+                else "مستني موافقتك على التسطيب"
+            if (confirmation != null) Updater.receiveConfirmation(confirmation)
+            return
         }
+        Updater.lastResult = if (status == PackageInstaller.STATUS_SUCCESS) "تم التحديث" else "التسطيب ما تمش: $message"
     }
 
     companion object { const val ACTION = "com.soultechnologies.soulmate.UPDATE_RESULT" }
