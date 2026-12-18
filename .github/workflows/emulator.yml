@@ -135,14 +135,23 @@ jobs:
           if cmp -s /tmp/shots/02-drawer-open.png /tmp/shots/03-drawer-closed-again.png; then exit 1; fi
           # Start at a fully staged, same-signer APK to exercise the system UI handoff.
           pkg=com.soultechnologies.soulmate
+          adb shell appops set "$pkg" REQUEST_INSTALL_PACKAGES deny
           code() { adb shell dumpsys package "$pkg" | sed -nE 's/.*versionCode=([0-9]+).*/\1/p' | sed -n '1p'; }
           test "$(code)" = 3
           adb shell run-as "$pkg" mkdir -p files/update
           adb shell -T "run-as $pkg sh -c 'cat > files/update/pending.apk'" < /tmp/soulmate-update.apk
+          adb shell run-as "$pkg" ls -l files/update/pending.apk
+          sha256sum /tmp/soulmate-update.apk
+          adb shell run-as "$pkg" sha256sum files/update/pending.apk
           tap() {
             local pos
+            printf 'Looking for %s: %s\n' "$1" "$2"
             ui /tmp/update-current.xml
-            pos=$(python3 -c 'import re,sys,xml.etree.ElementTree as E; k,v=sys.argv[1:]; n=next(n for n in E.parse("/tmp/update-current.xml").iter("node") if re.fullmatch(v,n.get(k,""),re.I)); a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds"))); assert c>a and d>b; print((a+c)//2,(b+d)//2)' "$1" "$2")
+            if ! pos=$(python3 -c 'import re,sys,xml.etree.ElementTree as E; k,v=sys.argv[1:]; n=next(n for n in E.parse("/tmp/update-current.xml").iter("node") if re.fullmatch(v,n.get(k,""),re.I)); a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds"))); assert c>a and d>b; print((a+c)//2,(b+d)//2)' "$1" "$2"); then
+              adb shell dumpsys window | grep 'mCurrentFocus=' || true
+              python3 -c 'import xml.etree.ElementTree as E; print([n.get("text") for n in E.parse("/tmp/update-current.xml").iter("node") if n.get("text")])'
+              exit 1
+            fi
             adb shell input tap ${pos}
             sleep 1
           }
@@ -188,17 +197,25 @@ jobs:
             ls -l /tmp/shots 2>/dev/null || true
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: commit shots
+      - name: commit verified drawer shots
+        if: ${{ always() }}
         run: |
           set -e
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
-          git checkout -B design-proof
+          for name in 01-chat-closed 02-drawer-open 03-drawer-closed-again; do
+            test -s "/tmp/shots/$name.png" || exit 0
+          done
+          if cmp -s /tmp/shots/01-chat-closed.png /tmp/shots/02-drawer-open.png ||
+             cmp -s /tmp/shots/02-drawer-open.png /tmp/shots/03-drawer-closed-again.png; then exit 1; fi
+          git fetch origin refs/heads/design-proof
+          git checkout -B design-proof FETCH_HEAD
           mkdir -p docs/design
           cp /tmp/shots/*.png docs/design/
+          printf '%s\n' "$GITHUB_SHA" > docs/design/source-commit.txt
           git add docs/design
-          git commit -m "design proof screenshots" || true
-          git push -f origin design-proof
+          git commit -m "Soulmate drawer proof from $GITHUB_SHA"
+          git push origin design-proof
 
       - name: what this proves
         run: |
