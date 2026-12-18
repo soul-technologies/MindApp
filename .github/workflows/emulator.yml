@@ -79,6 +79,19 @@ jobs:
             exit 1
           fi
 
+      - name: Build same-signer update fixture
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/soulmate-base.apk
+          cp app/build.gradle.kts /tmp/soulmate-gradle-original.kts
+          trap 'cp /tmp/soulmate-gradle-original.kts app/build.gradle.kts' EXIT
+          sed -i 's/versionCode = 3/versionCode = 4/; s/versionName = "1.2"/versionName = "1.2.1"/' app/build.gradle.kts
+          gradle :app:assembleDebug -Pabis=x86_64 --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk /tmp/soulmate-update.apk
+          tools_dir="$ANDROID_HOME/build-tools/34.0.0"
+          "$tools_dir/apksigner" verify --print-certs /tmp/soulmate-base.apk | grep 'certificate SHA-256 digest' > /tmp/base-cert
+          "$tools_dir/apksigner" verify --print-certs /tmp/soulmate-update.apk | grep 'certificate SHA-256 digest' > /tmp/update-cert
+          diff /tmp/base-cert /tmp/update-cert
+
       - name: enable kvm
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -91,7 +104,7 @@ jobs:
           cat > /tmp/soulmate-drawer-proof.sh <<'SCRIPT'
           set -euo pipefail
           mkdir -p /tmp/shots
-          adb install -r -g app/build/outputs/apk/debug/app-debug.apk
+          adb install -r -g /tmp/soulmate-base.apk
           adb shell am start -W -n com.soultechnologies.soulmate/com.soultechnologies.soulmind.MainActivity
           sleep 3
           # On a fresh install there is no model, so Soulmate opens Android's document picker.
@@ -120,6 +133,38 @@ jobs:
           adb exec-out screencap -p > /tmp/shots/03-drawer-closed-again.png
           if cmp -s /tmp/shots/01-chat-closed.png /tmp/shots/02-drawer-open.png; then exit 1; fi
           if cmp -s /tmp/shots/02-drawer-open.png /tmp/shots/03-drawer-closed-again.png; then exit 1; fi
+          # Start at a fully staged, same-signer APK to exercise the system UI handoff.
+          pkg=com.soultechnologies.soulmate
+          code() { adb shell dumpsys package "$pkg" | sed -nE 's/.*versionCode=([0-9]+).*/\1/p' | sed -n '1p'; }
+          test "$(code)" = 3
+          adb shell run-as "$pkg" mkdir -p files/update
+          adb shell -T "run-as $pkg sh -c 'cat > files/update/pending.apk'" < /tmp/soulmate-update.apk
+          tap() {
+            local pos
+            ui /tmp/update-current.xml
+            pos=$(python3 -c 'import re,sys,xml.etree.ElementTree as E; k,v=sys.argv[1:]; n=next(n for n in E.parse("/tmp/update-current.xml").iter("node") if re.fullmatch(v,n.get(k,""),re.I)); a,b,c,d=map(int,re.findall(r"[0-9]+",n.get("bounds"))); assert c>a and d>b; print((a+c)//2,(b+d)//2)' "$1" "$2")
+            adb shell input tap ${pos}
+            sleep 1
+          }
+          adb shell input tap ${MENU}
+          sleep 1
+          tap text 'الإعدادات'
+          tap text 'توصيلات'
+          tap text 'تحقق من التحديث'
+          sleep 2
+          tap text 'افتح إعدادات أندرويد'
+          tap class 'android.widget.Switch'
+          adb shell input keyevent KEYCODE_BACK
+          sleep 1
+          tap text 'كمّل تسطيب التحديث'
+          sleep 2
+          tap text 'Install|Update'
+          for i in $(seq 1 20); do
+            if test "$(code)" = 4; then break; fi
+            sleep 1
+          done
+          test "$(code)" = 4
+          echo "Android 10 confirmed the signed update in the system UI: versionCode 3 -> 4"
           SCRIPT
 
       - name: shots
