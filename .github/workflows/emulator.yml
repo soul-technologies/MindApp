@@ -94,6 +94,11 @@ jobs:
           adb install -r -g app/build/outputs/apk/debug/app-debug.apk
           adb shell am start -W -n com.soultechnologies.soulmate/com.soultechnologies.soulmind.MainActivity
           sleep 3
+          # On a fresh install there is no model, so Soulmate opens Android's document picker.
+          if adb shell dumpsys window | grep 'mCurrentFocus=' | grep -qi 'documentsui'; then
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+          fi
           adb shell dumpsys window | grep 'mCurrentFocus=.*com.soultechnologies.soulmate'
           ui() {
             adb shell uiautomator dump /sdcard/soulmate-window.xml >/tmp/ui-dump.log
