@@ -98,19 +98,25 @@ jobs:
             set -x
             mkdir -p /tmp/shots
             adb wait-for-device
-            adb shell getprop ro.product.cpu.abi
+            SIZE=$(adb shell wm size | tr -d '\r' | sed 's/.*: //')
+            W=${SIZE%x*}
+            H=${SIZE#*x}
+            echo "screen $W x $H"
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell am start -n com.soultechnologies.soulmate/.MainActivity
-            sleep 25
-            adb shell wm size
+            # The activity class keeps the Kotlin package, which is not the application id.
+            adb shell am start -n com.soultechnologies.soulmate/com.soultechnologies.soulmind.MainActivity
+            sleep 30
+            adb shell dumpsys window | grep -m1 mCurrentFocus || true
             adb exec-out screencap -p > /tmp/shots/01-chat-closed.png
-            # open the drawer from the header menu, then close it with the scrim
-            adb shell input tap 1010 100
+            # the menu button sits in the header at the right edge
+            adb shell input tap $((W-20)) 35
             sleep 3
             adb exec-out screencap -p > /tmp/shots/02-drawer-open.png
-            adb shell input tap 120 900
+            # tap the scrim, which is everything the drawer does not cover
+            adb shell input tap $((W/8)) $((H/2))
             sleep 3
             adb exec-out screencap -p > /tmp/shots/03-drawer-closed-again.png
+            adb logcat -d -s AndroidRuntime:E | tail -40 || true
             ls -l /tmp/shots
 
       - name: what the emulator said
