@@ -6,7 +6,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
-  workflows: write
 jobs:
   identity:
     runs-on: ubuntu-latest
@@ -73,27 +72,7 @@ jobs:
               open(path, "wb").write(base64.b64decode(b64))
               print("wrote", path)
 
-          p = ".github/workflows/voice.yml"
-          w = open(p, encoding="utf-8").read()
-          pairs = [
-              ("          TAG=\"v$VER\"\n", "          TAG=\"soulmate-$VER\"\n"),
-              ("\"SoulMind-$VER.apk\"", "\"Soulmate-$VER.apk\"", 4),
-              ("--title \"SoulMind $VER\"", "--title \"Soulmate $VER\""),
-              ("          git push origin HEAD:main || true", "          git push origin HEAD:soulmate-1.0 || true"),
-              ("""      - name: runtime proof\n        run: |\n          set -o pipefail\n""",
-               """      - name: runtime proof\n        run: |\n          set -o pipefail\n          command -v readelf > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq binutils; }\n"""),
-          ]
-          for pair in pairs:
-              old, new = pair[0], pair[1]
-              want = pair[2] if len(pair) > 2 else 1
-              if w.count(old) != want:
-                  sys.exit("voice.yml: expected %d of %r, found %d" % (want, old, w.count(old)))
-              w = w.replace(old, new)
-          open(p, "w", encoding="utf-8").write(w)
-          print("edited", p)
           PYEOF
-          git rm -r -q --ignore-unmatch .github/workflows/.github
-          git rm -q .github/workflows/soulmate-identity.yml
           git config user.name "mind-bot"
           git config user.email "mind-bot@users.noreply.github.com"
           git add -A
