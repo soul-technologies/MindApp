@@ -13,6 +13,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The in-app updater hands a verified APK to the system installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Read-out only: lets the app ask the system which Arabic voices exist on the device. -->
     <queries>
@@ -44,5 +46,9 @@
             android:name=".GenService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+        <!-- Answers the system installer so the settings row can say what happened. -->
+        <receiver
+            android:name=".UpdateResultReceiver"
+            android:exported="false" />
     </application>
 </manifest>
