@@ -91,6 +91,8 @@ jobs:
           "$tools_dir/apksigner" verify --print-certs /tmp/soulmate-base.apk | grep 'certificate SHA-256 digest' > /tmp/base-cert
           "$tools_dir/apksigner" verify --print-certs /tmp/soulmate-update.apk | grep 'certificate SHA-256 digest' > /tmp/update-cert
           diff /tmp/base-cert /tmp/update-cert
+          "$tools_dir/aapt2" dump badging /tmp/soulmate-update.apk > /tmp/update-badging.txt
+          grep -E "^package: name='com.soultechnologies.soulmate' versionCode='4'" /tmp/update-badging.txt
 
       - name: enable kvm
         run: |
