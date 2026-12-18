@@ -203,17 +203,6 @@ class MainActivity : Activity() {
         showLastCrash()
     }
 
-    override fun onResume() {
-        super.onResume()
-        Updater.confirmationReady = { Updater.presentConfirmation(this) }
-        Updater.presentConfirmation(this)
-    }
-
-    override fun onPause() {
-        Updater.confirmationReady = null
-        super.onPause()
-    }
-
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /** Saves the open conversation. A full disk says so; it never kills the app. */
@@ -1159,16 +1148,9 @@ class MainActivity : Activity() {
                     .setNegativeButton("بعدين", null)
                     .show()
             } else {
-                button.isEnabled = false
-                info.text = "بنجهّز شاشة التسطيب…"
-                Thread {
-                    val problem = Updater.install(this, apk)
-                    runOnUiThread {
-                        button.isEnabled = true
-                        button.text = "كمّل تسطيب التحديث"
-                        info.text = problem ?: "أكد التسطيب من شاشة أندرويد."
-                    }
-                }.start()
+                Updater.install(this, apk)
+                button.text = "كمّل تسطيب التحديث"
+                info.text = "أكد التسطيب من شاشة أندرويد."
             }
         } catch (e: Exception) {
             info.text = "مش قادر أفتح شاشة التسطيب: " + (e.message ?: "خطأ")
