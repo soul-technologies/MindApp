@@ -309,6 +309,8 @@ class MainActivity : Activity() {
         modelLabel.text = "مفيش موديل"
         modelLabel.setTextColor(dim)
         modelLabel.textSize = 11f
+        modelLabel.setSingleLine(true)
+        modelLabel.ellipsize = TextUtils.TruncateAt.END
         titles.addView(modelLabel)
         val tlp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         tlp.marginStart = dp(6)
@@ -328,11 +330,15 @@ class MainActivity : Activity() {
         speedLabel.setTextColor(dim)
         speedLabel.textSize = 11f
         speedLabel.setPadding(dp(6), 0, 0, 0)
-        live.addView(speedLabel)
-        header.addView(live)
+        speedLabel.setSingleLine(true)
+        speedLabel.ellipsize = TextUtils.TruncateAt.END
+        live.addView(speedLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         speakBtn = TextView(this)
         speakBtn.textSize = 12f
+        speakBtn.setSingleLine(true)
+        speakBtn.ellipsize = TextUtils.TruncateAt.END
+        speakBtn.maxWidth = dp(136)
         speakBtn.setPadding(dp(8), dp(4), dp(8), dp(4))
         speakBtn.setOnClickListener {
             if (voiceEngine() != "system" && !voice.modelsPresent()) { voiceDialog(); return@setOnClickListener }
@@ -345,6 +351,8 @@ class MainActivity : Activity() {
         header.addView(speakBtn)
 
         content.addView(header)
+        live.setPadding(dp(16), 0, dp(16), dp(6))
+        content.addView(live, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // chat
         scroll = ScrollView(this)
@@ -1101,11 +1109,16 @@ class MainActivity : Activity() {
         Thread {
             try {
                 val staged = Updater.stagedApk(this)
-                if (staged.isFile && Updater.verify(this, staged) == null) {
-                    runOnUiThread { promptUpdateInstall(staged, button, info) }
+                if (staged.isFile) {
+                    val issue = Updater.verify(this, staged)
+                    if (issue == null) {
+                        runOnUiThread { promptUpdateInstall(staged, button, info) }
+                    } else {
+                        staged.delete()
+                        runOnUiThread { info.text = issue; button.isEnabled = true }
+                    }
                     return@Thread
                 }
-                if (staged.isFile) staged.delete()
                 val release = Updater.latest()
                 if (release == null) {
                     runOnUiThread { info.text = "مفيش تحديث متاح"; button.isEnabled = true }
@@ -1244,7 +1257,7 @@ class MainActivity : Activity() {
             date.setTextColor(dim)
             date.textSize = 11f
             row.addView(date)
-            if (c.id == current.id) row.setBackgroundColor(Color.parseColor("#EAF7F1"))
+            if (c.id == current.id) row.setBackgroundColor(Color.parseColor("#322A20"))
             row.setOnClickListener {
                 current = c
                 tools.resetOnce()
