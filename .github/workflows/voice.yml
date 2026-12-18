@@ -222,7 +222,9 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk "Soulmate-$VER.apk"
           ls -l "Soulmate-$VER.apk"
           sha256sum "Soulmate-$VER.apk"
-          gh release delete "$TAG" --yes --cleanup-tag || true
+          # This version line never rewrites an existing tag or asset.
+          remote_tag=$(git ls-remote --tags origin "refs/tags/$TAG")
+          if [ -n "$remote_tag" ]; then echo "Release tag already exists: $TAG"; exit 1; fi
           gh release create "$TAG" --target "$GITHUB_SHA" "Soulmate-$VER.apk" /tmp/espeak-arz-data.zip /tmp/voicemodels/tts.json /tmp/voicemodels/unicode_indexer.bin /tmp/voicemodels/voice.bin /tmp/voicemodels/duration_predictor.int8.onnx /tmp/voicemodels/text_encoder.int8.onnx /tmp/voicemodels/vector_estimator.int8.onnx /tmp/voicemodels/vocoder.int8.onnx --title "Soulmate $VER" --notes "نسخة محلية على الموبايل بالموديل اللي عندك."
       - name: keep sources
         run: |
