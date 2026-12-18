@@ -203,6 +203,17 @@ class MainActivity : Activity() {
         showLastCrash()
     }
 
+    override fun onResume() {
+        super.onResume()
+        Updater.confirmationReady = { Updater.presentConfirmation(this) }
+        Updater.presentConfirmation(this)
+    }
+
+    override fun onPause() {
+        Updater.confirmationReady = null
+        super.onPause()
+    }
+
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     /** Saves the open conversation. A full disk says so; it never kills the app. */
@@ -1089,6 +1100,12 @@ class MainActivity : Activity() {
         info.text = "بدور على تحديث…"
         Thread {
             try {
+                val staged = Updater.stagedApk(this)
+                if (staged.isFile && Updater.verify(this, staged) == null) {
+                    runOnUiThread { promptUpdateInstall(staged, button, info) }
+                    return@Thread
+                }
+                if (staged.isFile) staged.delete()
                 val release = Updater.latest()
                 if (release == null) {
                     runOnUiThread { info.text = "مفيش تحديث متاح"; button.isEnabled = true }
@@ -1103,19 +1120,46 @@ class MainActivity : Activity() {
                     runOnUiThread { info.text = "بنزّل " + release.version + "… " + pct + "%" }
                 }
                 fetched.onSuccess { apk ->
-                    runOnUiThread { info.text = "بنسطّب " + release.version + "…" }
-                    val problem = Updater.install(this, apk)
-                    runOnUiThread {
-                        info.text = problem ?: ("مستني موافقتك على تسطيب " + release.version)
-                        button.isEnabled = true
-                    }
+                    runOnUiThread { promptUpdateInstall(apk, button, info) }
                 }.onFailure { e ->
                     runOnUiThread { info.text = "التحديث ما تمش: " + (e.message ?: "خطأ"); button.isEnabled = true }
                 }
-            } catch (t: Throwable) {
-                runOnUiThread { info.text = "التحديث ما تمش: " + (t.message ?: "خطأ"); button.isEnabled = true }
+            } catch (e: Exception) {
+                runOnUiThread { info.text = "التحديث ما تمش: " + (e.message ?: "خطأ"); button.isEnabled = true }
             }
         }.start()
+    }
+
+    private fun promptUpdateInstall(apk: File, button: TextView, info: TextView) {
+        button.isEnabled = true
+        if (isFinishing || isDestroyed) return
+        try {
+            if (!Updater.canInstall(this)) {
+                button.text = "كمّل تسطيب التحديث"
+                info.text = "اسمح لسولميت بتسطيب التطبيقات، ارجع واضغط «كمّل تسطيب التحديث»."
+                AlertDialog.Builder(this)
+                    .setMessage(info.text)
+                    .setPositiveButton("افتح إعدادات أندرويد") { _, _ ->
+                        try { Updater.openInstallSettings(this) }
+                        catch (e: Exception) { info.text = "مش قادر أفتح إعدادات التسطيب" }
+                    }
+                    .setNegativeButton("بعدين", null)
+                    .show()
+            } else {
+                button.isEnabled = false
+                info.text = "بنجهّز شاشة التسطيب…"
+                Thread {
+                    val problem = Updater.install(this, apk)
+                    runOnUiThread {
+                        button.isEnabled = true
+                        button.text = "كمّل تسطيب التحديث"
+                        info.text = problem ?: "أكد التسطيب من شاشة أندرويد."
+                    }
+                }.start()
+            }
+        } catch (e: Exception) {
+            info.text = "مش قادر أفتح شاشة التسطيب: " + (e.message ?: "خطأ")
+        }
     }
 
     private fun settingsField(text: String): EditText {
