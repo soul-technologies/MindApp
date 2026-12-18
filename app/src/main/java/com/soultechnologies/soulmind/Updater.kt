@@ -201,8 +201,13 @@ object Updater {
     /** null when the file really is an update of this app; otherwise the reason, in plain words. */
     fun verify(context: Context, apk: File): String? {
         val pm = context.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
-        else android.content.pm.PackageManager.GET_SIGNATURES
+        // Android 10's archive parser collects and verifies certificates only when the
+        // legacy flag is set, even though SigningInfo needs GET_SIGNING_CERTIFICATES.
+        // Request both to read current signers, never accept a missing certificate.
+        @Suppress("DEPRECATION")
+        val legacy = android.content.pm.PackageManager.GET_SIGNATURES
+        val flags = if (Build.VERSION.SDK_INT >= 28) legacy or android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            else legacy
         val candidate = pm.getPackageArchiveInfo(apk.absolutePath, flags)
             ?: return "الملف اللي نزل مش تطبيق صالح"
         if (candidate.packageName != context.packageName) {
