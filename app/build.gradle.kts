@@ -12,8 +12,8 @@ android {
         applicationId = "com.soultechnologies.soulmate"
         minSdk = 29
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         // arm64 only for real builds. The design-proof emulator on CI is x86_64, so it passes
         // -Pabis=x86_64 and gets a throwaway build it can actually install.
         ndk { abiFilters += (project.findProperty("abis") as String? ?: "arm64-v8a").split(",") }
@@ -72,6 +72,9 @@ dependencies {
     // sherpa-onnx 2.0.4 (Apache-2.0) runs the Supertonic 3 voice on-device.
     // The AAR is fetched by the build workflow into app/libs; it is not committed.
     implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    // The chat list recycles its views; a conversation of hundreds of messages no longer builds
+    // one view per message on the main thread.
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     // ONNX Runtime runs tiny-voca's own ONNX graph.
     // No separate ONNX Runtime: tiny-voca runs on the runtime sherpa-onnx already ships, so the
     // APK carries exactly one libonnxruntime.so and no two wrappers fight over a symbol version.
