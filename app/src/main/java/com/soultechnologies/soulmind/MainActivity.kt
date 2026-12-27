@@ -26,6 +26,8 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -48,8 +50,11 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var current: Store.Conv
 
-    private lateinit var chat: LinearLayout
-    private lateinit var scroll: ScrollView
+    private lateinit var list: RecyclerView
+    private val chatRows = ArrayList<Row>()
+    private var chatAdapter: ChatAdapter? = null
+    private var draft: Row.Draft? = null
+    private var streamCtl: TextView? = null
     private lateinit var speedLabel: TextView
     private lateinit var dot: View
     private lateinit var modelLabel: TextView
@@ -68,14 +73,12 @@ class MainActivity : Activity() {
     private var voiceBusy = false
     /** True while the first sentence is still being synthesised, so the button never looks dead. */
     private var voiceLoading = false
-    private val ctlOf = HashMap<TextView, TextView>()
     private lateinit var tools: Tools
     private var speakingCtl: TextView? = null
 
     private var modelReady = false
     private var generating = false
     @Volatile private var stopRequested = false
-    private var bubble: TextView? = null
     private var lastUiAt = 0L
     private var saveWarnedAt = 0L
     /** The message he chose to reply to, waiting for the next send. */
@@ -149,7 +152,7 @@ class MainActivity : Activity() {
         tv.setTextIsSelectable(true)
         tv.setPadding(dp(10), dp(8), dp(10), dp(8))
         tv.background = round(Color.parseColor("#1B1D20"), 10)
-        chat.addView(tv)
+        addNote(tv.text.toString())
     }
 
     /** Shows the previous crash once, then keeps it as crash.last.txt for later. */
@@ -167,7 +170,7 @@ class MainActivity : Activity() {
         tv.setTextIsSelectable(true)
         tv.setPadding(dp(10), dp(8), dp(10), dp(8))
         tv.background = round(Color.parseColor("#1B1D20"), 10)
-        chat.addView(tv)
+        addNote(tv.text.toString())
     }
     private val tuning by lazy { Tuning(getSharedPreferences("tune", MODE_PRIVATE)) }
     private val nCtx get() = tuning.ctx
@@ -192,7 +195,7 @@ class MainActivity : Activity() {
         renderChat()
         refreshConversations()
         if (store.badCount > 0) {
-            chat.addView(noteLine("في ${store.badCount} محادثة قديمة ملفها اتلف ومش قادرة تتقرا — سبناها على جنب ومش هتظهر في القايمة."))
+            addNote("في ${store.badCount} محادثة قديمة ملفها اتلف ومش قادرة تتقرا — سبناها على جنب ومش هتظهر في القايمة.")
         }
         tools.normalizeTree()
         if (voiceEngine() == "system") Thread { systemVoice.prepare() }.start()
@@ -224,14 +227,6 @@ class MainActivity : Activity() {
         val n = try { Engine.nativeCount(s) } catch (e: Throwable) { -1 }
         return if (n > 0) n else Math.ceil(s.length / 2.4).toInt()
     }
-
-    private fun atBottom(): Boolean {
-        val child = scroll.getChildAt(0) ?: return true
-        return scroll.scrollY + scroll.height >= child.height - dp(24)
-    }
-
-    /** Follows the answer only when he is already reading the bottom of the chat. */
-    private fun stick() { if (atBottom()) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
 
     private fun startForegroundWork() {
         try { startForegroundService(Intent(this, GenService::class.java)) } catch (e: Throwable) { }
@@ -344,13 +339,14 @@ class MainActivity : Activity() {
         content.addView(live, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // chat
-        scroll = ScrollView(this)
-        scroll.isFillViewport = true
-        chat = LinearLayout(this)
-        chat.orientation = LinearLayout.VERTICAL
-        chat.setPadding(dp(12), dp(8), dp(12), dp(12))
-        scroll.addView(chat, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        content.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        list = RecyclerView(this)
+        list.layoutManager = LinearLayoutManager(this)
+        list.setPadding(dp(12), dp(8), dp(12), dp(12))
+        list.clipToPadding = false
+        list.itemAnimator = null
+        chatAdapter = ChatAdapter()
+        list.adapter = chatAdapter
+        content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         // input
         val row = LinearLayout(this)
@@ -962,7 +958,7 @@ class MainActivity : Activity() {
         sampleBtn.textSize = 13f
         sampleBtn.setPadding(dp(4), dp(6), dp(4), dp(4))
         sampleBtn.setOnClickListener {
-            val line = "إزيك يا أحمد، أنا سول مايند. النهاردة الجو حلو، تحب نعمل إيه؟"
+            val line = "إزيك يا أحمد، أنا سول ميت. النهاردة الجو حلو، تحب نعمل إيه؟"
             sampleState.text = "بيتكلم…"
             Thread {
                 if (voiceEngine() == "voca") {
@@ -1272,18 +1268,196 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun renderChat() {
-        chat.removeAllViews()
-        ctlOf.clear()
-        bubbleOf.clear()
-        for ((i, m) in current.msgs.withIndex()) addBubble(m.text, m.role == "user", i, m.quote)
-        addRetryRow()
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+    // ---------------- chat list ----------------
+    // One row per thing on screen. The list recycles its views, so a conversation of hundreds of
+    // messages builds only the handful that fit on the screen instead of every message at once.
+
+    private val TYPE_MSG = 0
+    private val TYPE_NOTE = 1
+    private val TYPE_RETRY = 2
+    private val TYPE_EXTRA = 3
+
+    private sealed class Row {
+        class Msg(val index: Int) : Row()
+        class Note(val text: String) : Row()
+        class Draft(var text: String) : Row()
+        class Extra(val view: View) : Row()
+        object Retry : Row()
     }
 
-    /** Under the last answer: throws it away and asks the model again. */
-    private fun addRetryRow() {
-        if (current.msgs.isEmpty() || current.msgs.last().role != "assistant") return
+    private inner class MsgHolder(
+        root: LinearLayout, val tv: TextView, val quoteRow: LinearLayout,
+        val quoteText: TextView, val ctl: TextView
+    ) : RecyclerView.ViewHolder(root)
+
+    private inner class NoteHolder(val tv: TextView) : RecyclerView.ViewHolder(tv)
+    private inner class ExtraHolder(val box: FrameLayout) : RecyclerView.ViewHolder(box)
+    private inner class RetryHolder(val tv: TextView) : RecyclerView.ViewHolder(tv)
+
+    private inner class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+
+        override fun getItemCount(): Int = chatRows.size
+
+        override fun getItemViewType(position: Int): Int = when (chatRows.getOrNull(position)) {
+            is Row.Msg, is Row.Draft -> TYPE_MSG
+            is Row.Note -> TYPE_NOTE
+            is Row.Extra -> TYPE_EXTRA
+            else -> TYPE_RETRY
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder =
+            when (viewType) {
+                TYPE_MSG -> newBubbleHolder()
+                TYPE_NOTE -> NoteHolder(noteLine(""))
+                TYPE_EXTRA -> ExtraHolder(FrameLayout(this@MainActivity))
+                else -> RetryHolder(newRetryView())
+            }
+
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            val row = chatRows.getOrNull(position) ?: return
+            when (holder) {
+                is MsgHolder -> bindBubble(holder, row)
+                is NoteHolder -> if (row is Row.Note) holder.tv.text = row.text
+                is ExtraHolder -> if (row is Row.Extra) {
+                    val v = row.view
+                    (v.parent as? ViewGroup)?.removeView(v)
+                    holder.box.addView(v, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+                else -> Unit
+            }
+        }
+
+        override fun onViewRecycled(holder: RecyclerView.ViewHolder) {
+            if (holder is MsgHolder) {
+                if (holder.ctl === speakingCtl) speakingCtl = null
+                if (holder.ctl === streamCtl) streamCtl = null
+            }
+            super.onViewRecycled(holder)
+        }
+    }
+
+    /** The bubble, its quote strip and its speak button, built once and then reused. */
+    private fun newBubbleHolder(): MsgHolder {
+        val tv = TextView(this)
+        tv.setTextColor(ink)
+        tv.textSize = 15f
+        tv.setTextIsSelectable(false)
+        tv.setPadding(0, 0, 0, 0)
+        tv.background = null
+
+        val bubble = LinearLayout(this)
+        bubble.orientation = LinearLayout.VERTICAL
+        bubble.setPadding(dp(14), dp(10), dp(14), dp(10))
+
+        // The quote lives inside the bubble it belongs to, so it cannot read as belonging to the
+        // message above it. One rounded shape, the quote inset at the top.
+        val qRow = LinearLayout(this)
+        qRow.orientation = LinearLayout.HORIZONTAL
+        qRow.background = round(Color.parseColor("#1B1D20"), 8)
+        val bar = View(this)
+        bar.setBackgroundColor(accent)
+        qRow.addView(bar, LinearLayout.LayoutParams(dp(3), ViewGroup.LayoutParams.MATCH_PARENT))
+        val q = TextView(this)
+        q.setTextColor(dim)
+        q.textSize = 12f
+        q.maxLines = 2
+        q.ellipsize = TextUtils.TruncateAt.END
+        q.setPadding(dp(9), dp(6), dp(9), dp(6))
+        qRow.addView(q, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        bubble.addView(qRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { bottomMargin = dp(8) })
+        bubble.addView(tv, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.BOTTOM
+        row.addView(bubble)
+
+        val sp = TextView(this)
+        sp.textSize = 12f
+        sp.setPadding(dp(9), dp(5), dp(9), dp(5))
+        sp.background = round(Color.parseColor("#1E2125"), 9)
+        row.addView(sp)
+
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.addView(row, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        return MsgHolder(root, tv, qRow, q, sp)
+    }
+
+    private fun bindBubble(h: MsgHolder, row: Row) {
+        val fromUser: Boolean
+        val text: String
+        val quote: String?
+        val msgIndex: Int
+        when (row) {
+            is Row.Msg -> {
+                val m = current.msgs.getOrNull(row.index) ?: run { h.tv.text = ""; return }
+                fromUser = m.role == "user"
+                text = m.text
+                quote = m.quote
+                msgIndex = row.index
+            }
+            is Row.Draft -> {
+                fromUser = false
+                text = row.text
+                quote = null
+                msgIndex = -1
+            }
+            else -> return
+        }
+        h.tv.text = text
+        if (msgIndex >= 0) h.tv.setOnLongClickListener { messageSheet(msgIndex); true }
+        else h.tv.setOnLongClickListener(null)
+
+        val hasQuote = !quote.isNullOrBlank()
+        h.quoteRow.visibility = if (hasQuote) View.VISIBLE else View.GONE
+        if (hasQuote) {
+            h.quoteText.text = quote
+            h.quoteRow.setOnClickListener { quote?.let { jumpToQuote(it) } }
+        } else {
+            h.quoteText.text = ""
+            h.quoteRow.setOnClickListener(null)
+        }
+
+        val bubble = h.tv.parent as LinearLayout
+        bubble.background = round(if (fromUser) bubbleUser else bubbleModel)
+        bubble.layoutParams = LinearLayout.LayoutParams(
+            if (fromUser) ViewGroup.LayoutParams.WRAP_CONTENT else 0,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            if (fromUser) 0f else 1f
+        )
+        val inner = bubble.parent as LinearLayout
+        inner.gravity = (if (fromUser) Gravity.END else Gravity.START) or Gravity.BOTTOM
+        (h.itemView.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+            it.topMargin = dp(8)
+            h.itemView.layoutParams = it
+        }
+
+        if (fromUser) {
+            h.ctl.visibility = View.GONE
+            h.ctl.setOnClickListener(null)
+        } else {
+            h.ctl.visibility = View.VISIBLE
+            h.ctl.setOnClickListener {
+                if (h.ctl === speakingCtl) voice.stop() else speak(h.tv.text.toString(), h.ctl)
+            }
+            if (h.ctl === speakingCtl) {
+                paintCtl(h.ctl)
+            } else {
+                h.ctl.text = "\u25B6 اسمع"
+                h.ctl.setTextColor(dim)
+            }
+            if (row is Row.Draft) streamCtl = h.ctl
+        }
+    }
+
+    private fun newRetryView(): TextView {
         val t = TextView(this)
         t.text = "جرّب تاني"
         t.setTextColor(accent)
@@ -1298,76 +1472,91 @@ class MainActivity : Activity() {
             renderChat()
             startGeneration()
         }
-        chat.addView(t)
+        return t
     }
 
-    private fun addBubble(text: String, fromUser: Boolean, msgIndex: Int = -1, quote: String? = null): TextView {
-        val tv = TextView(this)
-        if (msgIndex >= 0) tv.setOnLongClickListener { messageSheet(msgIndex); true }
-        tv.text = text
-        tv.setTextColor(ink)
-        tv.textSize = 15f
-        tv.setTextIsSelectable(false)
-        tv.setPadding(0, 0, 0, 0)
-        tv.background = null
-        // The quote lives inside the bubble it belongs to, so it cannot read as belonging to the
-        // message above it. One rounded shape, the quote inset at the top.
-        val bubble = LinearLayout(this)
-        bubble.orientation = LinearLayout.VERTICAL
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(10))
-        bubble.background = round(if (fromUser) bubbleUser else bubbleModel)
-        if (!quote.isNullOrBlank()) {
-            val qRow = LinearLayout(this)
-            qRow.orientation = LinearLayout.HORIZONTAL
-            qRow.background = round(Color.parseColor("#1B1D20"), 8)
-            val bar = View(this)
-            bar.setBackgroundColor(accent)
-            qRow.addView(bar, LinearLayout.LayoutParams(dp(3), ViewGroup.LayoutParams.MATCH_PARENT))
-            val q = TextView(this)
-            q.text = quote
-            q.setTextColor(dim)
-            q.textSize = 12f
-            q.maxLines = 2
-            q.ellipsize = TextUtils.TruncateAt.END
-            q.setPadding(dp(9), dp(6), dp(9), dp(6))
-            qRow.addView(q, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-            qRow.setOnClickListener { jumpToQuote(quote) }
-            bubble.addView(qRow, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(8) })
-        }
-        bubble.addView(tv, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        lp.gravity = if (fromUser) Gravity.END else Gravity.START
-        lp.topMargin = dp(8)
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.BOTTOM
-        if (fromUser) {
-            row.addView(bubble)
-        } else {
-            row.addView(bubble, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            val sp = TextView(this)
-            sp.textSize = 12f
-            sp.setPadding(dp(9), dp(5), dp(9), dp(5))
-            sp.background = round(Color.parseColor("#1E2125"), 9)
-            sp.setOnClickListener {
-                if (sp === speakingCtl) voice.stop() else speak(tv.text.toString(), sp)
-            }
-            ctlOf[tv] = sp
-            paintCtl(sp)
-            row.addView(sp)
-        }
-        val holder = LinearLayout(this)
-        holder.orientation = LinearLayout.VERTICAL
-        holder.addView(row)
-        chat.addView(holder, lp)
-        if (msgIndex >= 0) bubbleOf[msgIndex] = tv
-        if (fromUser) scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } else stick()
-        return tv
+    private fun renderChat() {
+        draft = null
+        streamCtl = null
+        chatRows.clear()
+        for (i in current.msgs.indices) chatRows.add(Row.Msg(i))
+        if (current.msgs.isNotEmpty() && current.msgs.last().role == "assistant") chatRows.add(Row.Retry)
+        chatAdapter?.notifyDataSetChanged()
+        list.post { scrollToBottom() }
     }
+
+    /** A line at the end of the conversation: crash notes and warnings. */
+    private fun addNote(text: String) {
+        chatRows.add(Row.Note(text))
+        chatAdapter?.notifyItemInserted(chatRows.size - 1)
+        list.post { scrollToBottom() }
+    }
+
+    /** Under the last answer: throws it away and asks the model again. */
+    private fun addRetryRow() {
+        if (current.msgs.isEmpty() || current.msgs.last().role != "assistant") return
+        if (chatRows.lastOrNull() is Row.Retry) return
+        chatRows.add(Row.Retry)
+        chatAdapter?.notifyItemInserted(chatRows.size - 1)
+    }
+
+    /** A new message from him, or the placeholder the answer streams into. */
+    private fun addMsgRow(index: Int) {
+        val at = if (chatRows.lastOrNull() is Row.Retry) chatRows.size - 1 else chatRows.size
+        chatRows.add(at, Row.Msg(index))
+        chatAdapter?.notifyItemInserted(at)
+        list.post { scrollToBottom() }
+    }
+
+    private fun beginDraft(): Row.Draft {
+        val d = Row.Draft("…")
+        draft = d
+        val at = if (chatRows.lastOrNull() is Row.Retry) chatRows.size - 1 else chatRows.size
+        chatRows.add(at, d)
+        chatAdapter?.notifyItemInserted(at)
+        list.post { scrollToBottom() }
+        return d
+    }
+
+    /** Streaming text goes straight into the bound row, so nothing else on screen is rebuilt. */
+    private fun setDraft(text: String) {
+        val d = draft ?: return
+        setDraftText(d, text)
+    }
+
+    private fun setDraftText(d: Row.Draft, text: String) {
+        d.text = text
+        val pos = chatRows.indexOfFirst { it === d }
+        if (pos < 0) return
+        val vh = list.findViewHolderForAdapterPosition(pos)
+        if (vh is MsgHolder) vh.tv.text = text else chatAdapter?.notifyItemChanged(pos)
+    }
+
+    private fun insertNoteBeforeRetry(text: String) {
+        val at = if (chatRows.lastOrNull() is Row.Retry) chatRows.size - 1 else chatRows.size
+        chatRows.add(at, Row.Note(text))
+        chatAdapter?.notifyItemInserted(at)
+    }
+
+    private fun scrollToBottom() {
+        val n = chatAdapter?.itemCount ?: 0
+        if (n <= 0) return
+        val lm = list.layoutManager as? LinearLayoutManager ?: return
+        lm.scrollToPositionWithOffset(n - 1, 0)
+        list.post { list.scrollBy(0, 1_000_000) }
+    }
+
+    private fun atBottom(): Boolean {
+        val n = chatAdapter?.itemCount ?: return true
+        if (n == 0) return true
+        val lm = list.layoutManager as? LinearLayoutManager ?: return true
+        if (lm.findLastVisibleItemPosition() < n - 1) return false
+        val vh = list.findViewHolderForLayoutPosition(n - 1) ?: return true
+        return vh.itemView.bottom - list.paddingBottom <= list.height + dp(24)
+    }
+
+    /** Follows the answer only when he is already reading the bottom of the chat. */
+    private fun stick() { if (atBottom()) list.post { scrollToBottom() } }
 
     private fun noteLine(text: String): TextView {
         val t = TextView(this)
@@ -1562,7 +1751,7 @@ class MainActivity : Activity() {
     private fun copyMessage(text: String) {
         try {
             val cm = getSystemService(android.content.ClipboardManager::class.java)
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("SoulMind", text))
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Soulmate", text))
             speedLabel.text = "اتنسخ"
         } catch (e: Throwable) {
             speedLabel.text = "مش قادر أنسخ"
@@ -1579,16 +1768,23 @@ class MainActivity : Activity() {
     /** Every bubble keeps its message index, so the sheet and the jump can find it again. */
     private val bubbleOf = HashMap<Int, TextView>()
 
-    private fun bubbleViewAt(index: Int): TextView? = bubbleOf[index]
+    private fun bubbleViewAt(index: Int): TextView? {
+        val pos = chatRows.indexOfFirst { it is Row.Msg && it.index == index }
+        if (pos < 0) return null
+        return (list.findViewHolderForAdapterPosition(pos) as? MsgHolder)?.tv
+    }
 
     private fun jumpToQuote(quoted: String) {
         val at = current.msgs.indexOfFirst { it.text == quoted }
         if (at < 0) return
-        val tv = bubbleOf[at] ?: return
-        scroll.post {
-            scroll.smoothScrollTo(0, tv.top)
-            tv.alpha = 0.55f
-            tv.animate().alpha(1f).setDuration(600).start()
+        val pos = chatRows.indexOfFirst { it is Row.Msg && it.index == at }
+        if (pos < 0) return
+        (list.layoutManager as? LinearLayoutManager)?.scrollToPositionWithOffset(pos, dp(8))
+        list.post {
+            val vh = list.findViewHolderForAdapterPosition(pos) ?: return@post
+            val v = vh.itemView
+            v.alpha = 0.55f
+            v.animate().alpha(1f).setDuration(600).start()
         }
     }
 
@@ -2273,12 +2469,12 @@ class MainActivity : Activity() {
         }
         current.date = System.currentTimeMillis()
         saveConv()
-        addBubble(q, true, current.msgs.size - 1, quoted)
+        addMsgRow(current.msgs.size - 1)
         startGeneration()
     }
 
     private fun startGeneration() {
-        bubble = addBubble("…", false)
+        beginDraft()
         generating = true
         stopRequested = false
         action.text = "قف"
@@ -2301,7 +2497,7 @@ class MainActivity : Activity() {
             promptTokens = Engine.nativeCount(prompt)
         }
         if (skip > 0) {
-            chat.addView(noteLine("الرد ده شاف آخر ${current.msgs.size - skip} رسالة بس، عشان السياق. المحادثة كلها محفوظة زي ما هي."), chat.childCount - 1)
+            insertNoteBeforeRetry("الرد ده شاف آخر ${current.msgs.size - skip} رسالة بس، عشان السياق. المحادثة كلها محفوظة زي ما هي.")
         }
         if (promptTokens > 0) speedLabel.text = "بجهز الرد… $promptTokens توكن"
 
@@ -2343,7 +2539,7 @@ class MainActivity : Activity() {
                     val elapsed = (now - t0 - ppMs).coerceAtLeast(1)
                     val tps = count * 1000.0 / elapsed
                     runOnUiThread {
-                        bubble?.text = shown
+                        setDraft(shown)
                         speedLabel.text = String.format(Locale.US, "%.1f توكن/ث", tps)
                         stick()
                     }
@@ -2360,16 +2556,16 @@ class MainActivity : Activity() {
                     stopped -> {
                         // He stopped it: the text stays on screen, marked, and is never saved
                         // as an answer and never read out.
-                        bubble?.text = if (answer.isBlank()) "اتوقف قبل ما يكتب حاجة" else answer + "\n\n(اتوقف — مش محفوظ)"
+                        setDraft(if (answer.isBlank()) "اتوقف قبل ما يكتب حاجة" else answer + "\n\n(اتوقف — مش محفوظ)")
                         finish("اتوقف")
                     }
                     answer.isBlank() -> {
-                        bubble?.text = "مردش بحاجة — دوس «جرّب تاني»"
+                        setDraft("مردش بحاجة — دوس «جرّب تاني»")
                         finish("مفيش رد")
                         addRetryRow()
                     }
                     else -> {
-                        bubble?.text = answer
+                        setDraft(answer)
                         current.msgs.add(Store.Msg("assistant", answer, turnQuote))
                         current.date = System.currentTimeMillis()
                         saveConv()
@@ -2380,7 +2576,7 @@ class MainActivity : Activity() {
                             offerTool(call)
                         } else {
                             if (autoSpeak && (voiceEngine() == "system" || voice.modelsPresent())) {
-                                speak(answer, bubble?.let { ctlOf[it] })
+                                speak(answer, streamCtl)
                             }
                             addRetryRow()
                         }
@@ -2558,7 +2754,7 @@ class MainActivity : Activity() {
 
     private fun offerTool(call: Tools.Call) {
         if (!tools.foreground()) {
-            addBubble("مش هشغّل حاجة والتطبيق مقفول أو في الخلفية.", false)
+            addNote("مش هشغّل حاجة والتطبيق مقفول أو في الخلفية.")
             return
         }
         if (!tools.needsAsk(call)) { runTool(call); return }
@@ -2576,7 +2772,7 @@ class MainActivity : Activity() {
 
         val note = TextView(this)
         note.text = when (call.name) {
-            Tools.RUN_SHELL -> "بيتنفذ كتطبيق SoulMind نفسه، بصلاحيات التطبيق وجوه."
+            Tools.RUN_SHELL -> "بيتنفذ كتطبيق Soulmate نفسه، بصلاحيات التطبيق وجوه."
             Tools.WEB_FETCH, Tools.WEB_OPEN, Tools.HTTP -> "الطلب ده بيخرج من التليفون للعنوان اللي فوق."
             else -> "محتاج موافقتك قبل ما يتنفذ."
         }
@@ -2617,18 +2813,19 @@ class MainActivity : Activity() {
         })
         card.addView(row)
 
-        chat.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+        chatRows.add(Row.Extra(card))
+        chatAdapter?.notifyItemInserted(chatRows.size - 1)
+        list.post { scrollToBottom() }
     }
 
     private fun runTool(call: Tools.Call) {
         // Nothing is remembered here: the approval belongs to this one call and dies with it.
-        val pending = addBubble("بينفّذ…", false)
+        val pending = beginDraft()
         Thread {
             val result = tools.run(call)
             tools.log(call, "نفّذ", result)
             runOnUiThread {
-                pending.text = result
+                setDraftText(pending, result)
                 current.msgs.add(Store.Msg("tool", result))
                 current.date = System.currentTimeMillis()
                 saveConv()

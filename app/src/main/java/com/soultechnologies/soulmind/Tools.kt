@@ -581,7 +581,7 @@ class GenService : Service() {
             val builder = if (Build.VERSION.SDK_INT >= 26)
                 Notification.Builder(this, channel) else Notification.Builder(this)
             builder
-                .setContentTitle("سول مايند بيكتب الرد")
+                .setContentTitle("سول ميت بيكتب الرد")
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setOngoing(true)
             startForeground(7, builder.build())
